@@ -1,18 +1,52 @@
-# HLS-Browser
+<p align="center"><img src="assets/banner.svg" alt="HLS Browser" width="100%"></p>
 
-## HLS Browser 0.1.0-alpha
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.1.0--alpha-3989db" alt="Version">
+  <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status">
+  <img src="https://img.shields.io/badge/engine-Chromium-blue" alt="Engine">
+  <a href="https://t.me/HLS_Browser"><img src="https://img.shields.io/badge/Telegram-HLS%20Browser-26A5E4?logo=telegram" alt="Telegram"></a>
+</p>
 
-Electron / Chromium + TypeScript.
+# HLS Browser
 
-### Запуск
+HLS Browser — экспериментальный настольный браузер на базе Chromium с собственным интерфейсом, неоновой эстетикой и персонализируемыми пространствами для работы в интернете.
 
-Требуется Node.js 22+.
+## Особенности
 
-```sh
+- **Standard Mode** — фирменная сине-неоновая тема.
+- **Pixel Mode** — концепция отдельного пространства вкладок с пиксельными анимациями.
+- **Night Mode** — чёрно-серая тема с плавными переходами.
+- Вкладки, адресная строка, поиск и навигация.
+
+Проект находится на ранней стадии разработки. Pixel Mode и Night Mode пока реализованы только в виде упрощённых стилей.
+
+## Запуск из исходного кода
+
+Требуется Node.js 22+ и npm.
+
+```bash
+git clone https://github.com/HHHLogs/HLS-Browser.git
+cd HLS-Browser
 npm install
 npm start
 ```
 
-Вкладки, адресная строка, навигация, стартовая страница и черновые стили Night / Pixel Mode. [Концепция и план разработки](docs/design.md).
+Стабильных сборок пока нет. Запуск на целевых ОС ещё не проверен.
 
-Прототип не протестирован на реальных ОС; не предназначен для повседневного использования.
+## Roadmap
+
+- [x] Базовая структура Electron + TypeScript
+- [x] Код вкладок и навигации
+- [ ] Фирменный интерфейс и боковая панель
+- [ ] Полноценный Pixel Mode
+- [ ] Полноценный Night Mode
+- [ ] История, закладки и настройки
+- [ ] Тестирование и первые установочные сборки
+
+Подробнее: [концепция проекта](docs/design.md).
+
+## Сообщество
+
+Новости и развитие проекта: **[Telegram — HLS Browser](https://t.me/HLS_Browser)**.
+
+Об ошибках и предложениях можно сообщать в [Issues](https://github.com/HHHLogs/HLS-Browser/issues).
