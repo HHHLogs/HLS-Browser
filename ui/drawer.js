@@ -40,6 +40,11 @@ function createDrawer(send) {
     }
   }
   function paint() {
+    if (p === 1 && state?.pixel) {
+      host.style.clipPath = "";
+      host.style.setProperty("--appear", 1);
+      return;
+    }
     const u = p * p * (3 - 2 * p),
       swell = Math.sin(p * Math.PI);
     const w = host.offsetWidth,
@@ -127,7 +132,10 @@ function createDrawer(send) {
   function tick(now) {
     frame = 0;
     const target = key ? 1 : 0;
-    const delta = effects.instant ? 1 : Math.max(0, now - last) / 470;
+    const delta =
+      effects.instant || state.pixel || pixelSwitch.flight
+        ? 1
+        : Math.max(0, now - last) / 470;
     last = now;
     p = target ? Math.min(1, p + delta) : Math.max(0, p - delta);
     paint();

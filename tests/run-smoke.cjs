@@ -26,3 +26,4 @@ run("tests/night.cjs", ["night", "nightRestart"]);
 run("tests/welcome.cjs", ["partial", "resume", "done"]);
 run("tests/smoke.cjs", ["browse", "restart"]);
 run("tests/studio.cjs", ["studio", "restore"]);
+run("tests/pixel.cjs", ["pixel", "pixelReduced"]);

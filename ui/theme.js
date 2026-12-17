@@ -2,8 +2,13 @@ const themeTransition = new ThemeTransitionController(
   document.querySelector("#night"),
 );
 function applyTheme(settings, welcomeOpen, external, software) {
+  document.documentElement.toggleAttribute("data-pixel", !!state.pixel);
   document.body.classList.toggle("compact", settings.compact);
-  themeTransition.update(settings, welcomeOpen, external, software);
+  if (state.pixel) {
+    themeTransition.finish();
+    document.documentElement.dataset.theme = "pixel";
+    themeTransition.enabled = undefined;
+  } else themeTransition.update(settings, welcomeOpen, external, software);
   syncNightSettings(settings);
 }
 function icon(name) {

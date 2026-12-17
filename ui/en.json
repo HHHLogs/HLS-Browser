@@ -194,5 +194,17 @@
   "Фон": "Wallpaper",
   "Фон HLS": "HLS wallpaper",
   "Фоновые анимации": "Background animations",
-  "Часы": "Clock"
+  "Часы": "Clock",
+  "Плотность матрицы": "Matrix density",
+  "Интенсивность свечения": "Glow intensity",
+  "Уменьшить движение": "Reduce motion",
+  "Группа": "Group",
+  "Без группы": "No group",
+  "Новая группа": "New group",
+  "Закрепить": "Pin",
+  "Открепить": "Unpin",
+  "Включить звук": "Unmute",
+  "Выключить звук": "Mute",
+  "Пиксельные эффекты": "Pixel effects",
+  "Сохранить": "Save"
 }

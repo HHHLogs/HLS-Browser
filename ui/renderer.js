@@ -28,6 +28,8 @@ $("#bookmark").onclick = () =>
 const island = createIsland(send);
 const welcome = createWelcome(send);
 const ambient = new AmbientController();
+const pixelSwitch = new PixelTransition();
+const pixels = new PixelEffects();
 $("#turbo").onclick = () =>
   send("setting", "turboMode", !state.settings.turboMode);
 const drawer = createDrawer(send);
@@ -120,7 +122,7 @@ $("#shortcut").onsubmit = (e) => {
 function tabs(s, changed) {
   if (drag) return;
   const bar = $("#tabs");
-  const before = tabMotion.capture(bar);
+  const before = pixelSwitch.flight ? null : tabMotion.capture(bar);
   const nodes = s.tabs.map((t) => {
     const tab = el(
       "div",
@@ -143,7 +145,12 @@ function tabs(s, changed) {
       if (!drag) return;
       e.preventDefault();
       const source = bar.querySelector('[data-tab-id="' + drag + '"]');
-      if (!source || source === tab) return;
+      if (
+        !source ||
+        source === tab ||
+        s.tabs.find((item) => item.id === drag)?.pinned !== t.pinned
+      )
+        return;
       const old = tabMotion.capture(bar);
       const right = source.offsetLeft < tab.offsetLeft;
       const r = tab.getBoundingClientRect();
@@ -174,6 +181,12 @@ function tabs(s, changed) {
       e.preventDefault();
       if (current.url) return send("tabMenu", t.id);
       popup(e, [
+        [tr(t.pinned ? "Открепить" : "Закрепить"), () => send("pin", t.id)],
+        [
+          tr(t.muted ? "Включить звук" : "Выключить звук"),
+          () => send("mute", t.id),
+        ],
+        [tr("Группа") + "…", () => editGroup(t)],
         [tr("Дублировать"), () => send("duplicate", t.id)],
         [tr("Закрыть остальные"), () => send("others", t.id)],
         [tr("Закрыть вкладку"), () => send("close", t.id)],
@@ -196,7 +209,20 @@ function tabs(s, changed) {
           }[t.page],
         );
     glyph.classList.add("tabicon");
-    tab.append(glyph, el("span", t.title), close);
+    if (s.pixel && !t.url && t.page === "home") {
+      const badge = el("img", null, "tabicon");
+      badge.alt = "";
+      badge.src = "generated/pixel-brand.png";
+      tab.append(badge);
+    } else tab.append(glyph);
+    if (t.pinned) tab.append(icon("pin"));
+    if (t.muted) tab.append(icon("volume-x"));
+    if (t.group) {
+      const tag = el("b", t.group, "group-tag");
+      tag.title = t.group;
+      tab.append(tag);
+    }
+    tab.append(el("span", t.title), close);
     return tab;
   });
   bar.replaceChildren(...nodes);
@@ -206,7 +232,7 @@ function tabs(s, changed) {
 }
 function selectVisibleTab(id) {
   const bar = $("#tabs");
-  const before = tabMotion.capture(bar);
+  const before = pixelSwitch.flight ? null : tabMotion.capture(bar);
   const active = bar.querySelector(".active");
   active?.classList.remove("active", "selected-now");
   active?.setAttribute("aria-selected", "false");
@@ -233,13 +259,34 @@ function render(s) {
       const old = state.tabs[i];
       return (
         old.id !== tab.id ||
+        old.pinned !== tab.pinned ||
+        old.group !== tab.group ||
+        old.muted !== tab.muted ||
         old.title !== tab.title ||
         old.url !== tab.url ||
         old.loading !== tab.loading ||
         old.page !== tab.page
       );
     });
+  const spaceChanged = state?.pixel !== s.pixel;
+  if (state && spaceChanged) {
+    drag = null;
+    homeDrafts[Number(state.pixel)] = {
+      query: $(".search input")?.value || "",
+      scroll: $(".modules")?.scrollTop || 0,
+    };
+    drawer.render({ key: "" });
+    if (!state.pixel) island.finish();
+    main.replaceChildren();
+    homeData = undefined;
+  }
   state = s;
+  if (spaceChanged) {
+    $(".logo img").src = s.pixel
+      ? "generated/pixel-brand.png"
+      : "generated/app.png";
+    $("#island").inert = s.pixel;
+  }
   current = t;
   document.documentElement.toggleAttribute("data-software", s.softwareGraphics);
   effects.setTurbo(s.settings.turboMode);
@@ -271,10 +318,11 @@ function render(s) {
   if (update || document.activeElement !== url) url.value = t.url;
   $("#private").hidden = !s.incognito;
   $("#home").hidden = !s.settings.home;
-  island.setExpanded(!s.settings.collapsed);
+  if (!s.pixel) island.setExpanded(!s.settings.collapsed);
   welcome.render(s);
   drawer.sync(s);
   ambient.sync();
+  pixels.sync();
   $("#max").title = s.max ? tr("Восстановить") : tr("Развернуть");
   paintIcon($("#max"), s.max ? "copy" : "square");
   $("#back").disabled = !s.back;
@@ -314,7 +362,7 @@ function render(s) {
         button(tr("Повторить"), () => send("reload"), "primary"),
       );
       main.append(section);
-    } else if (!t.url) send("ready");
+    } else if (!t.url && !pixelSwitch.pending) send("ready");
   }
 }
 const siteIcons = {
@@ -347,7 +395,7 @@ function home(items) {
   const section = el("section", null, "start");
   const heading = el("h1");
   const mark = el("img");
-  mark.src = "generated/wordmark.png";
+  mark.src = state.pixel ? "generated/pixel-hls.png" : "generated/wordmark.png";
   mark.alt = "HLS";
   heading.append(mark);
   const form = el("form", null, "search"),
@@ -458,6 +506,7 @@ function home(items) {
       "shield-check",
       tr("Блокировать запросы к основным рекламным доменам"),
     ],
+    ...(state.pixel ? [["turboMode", tr("Турбо"), "zap", "Turbo Mode"]] : []),
   ]) {
     const action = button(title, () =>
       send("setting", key, !state.settings[key]),
@@ -519,7 +568,7 @@ function settings(grants) {
     tr("Основные"),
     setting(tr("Язык интерфейса"), "language", ["ru", "en"]),
     setting(tr("Показывать кнопку «Главная»"), "home"),
-    ...(!state.incognito
+    ...(!state.incognito && !state.pixel
       ? [
           row(
             el("span", tr("Мастер настройки")),
@@ -584,7 +633,9 @@ function settings(grants) {
   );
   group(
     tr("Внешний вид"),
-    setting(tr("Оформление"), "theme", ["dark", "light"]),
+    ...(!state.pixel
+      ? [setting(tr("Оформление"), "theme", ["dark", "light"])]
+      : []),
     setting("Turbo Mode", "turboMode"),
     setting(tr("Компактные списки"), "compact"),
     setting(
@@ -593,7 +644,15 @@ function settings(grants) {
       [75, 90, 100, 110, 125, 150],
     ),
   );
-  nightModeSettings(group, state.settings, send, section);
+  if (state.pixel) {
+    group(tr("Пиксельные эффекты"), ...pixelOptions());
+    group(
+      tr("Расширения"),
+      ...(state.extensions.length ? state.extensions : [tr("Нет записей")]).map(
+        (name) => row(el("span", name)),
+      ),
+    );
+  } else nightModeSettings(group, state.settings, send, section);
   group(
     tr("О браузере"),
     row(
@@ -703,7 +762,10 @@ function library(page, items) {
   draw();
   return section;
 }
+const homeDrafts = {};
 listen((topic, data) => {
+  if (topic === "switched") pixelSwitch.committed();
+
   if (topic === "notes" && homeData) {
     homeData.config.notes = data;
     const notes = main.querySelector("textarea");
@@ -713,6 +775,13 @@ listen((topic, data) => {
   if (topic === "panelData") drawer.render(data);
   if (topic === "dialog") hlsDialog(data);
   if (topic === "nightMenu") {
+    if (state.pixel) {
+      data.push([tr("Все вкладки"), "overview", ""]);
+      if ($(".start"))
+        data.push([tr("Настроить главный экран"), "customize", ""]);
+      else data.push([tr("Главная"), "home", "Alt+Home"]);
+    }
+
     const menu =
       document.activeElement?.dataset.action === "menu"
         ? document.activeElement
@@ -720,12 +789,16 @@ listen((topic, data) => {
     const r = menu.getBoundingClientRect();
     popup(
       new MouseEvent("click", { clientX: r.right, clientY: r.bottom }),
-      data.map(([title, action, hint]) => [title, () => send(action), hint]),
+      data.map(([title, action, hint]) => [
+        title,
+        () => (action === "customize" ? drawer.select("studio") : send(action)),
+        hint,
+      ]),
     );
   }
   if (topic === "welcomeError" || topic === "defaultResult")
     welcome.result(topic, data);
-  if (topic === "island") island.setExpanded(data);
+  if (topic === "island" && !state.pixel) island.setExpanded(data);
   if (topic === "memory" && $("#ram")) {
     $("#ram").textContent = "RAM " + (data.used / 1024).toFixed(1) + tr(" ГБ");
     $(".ram progress").value = (100 * data.used) / data.total;
@@ -783,8 +856,21 @@ listen((topic, data) => {
         drawer.render({ key: "studio", icons: savedIcons });
       editLayout(drawer.key === "studio");
       renderClock();
+      pixels.sync();
+      const key = Number(state.pixel),
+        draftHome = homeDrafts[key];
+      if (draftHome) {
+        if ($(".search input")) $(".search input").value = draftHome.query;
+        $(".modules").scrollTop = draftHome.scroll;
+        delete homeDrafts[key];
+      }
       if (oldGrid) main.querySelector(".modules").scrollTop = oldGrid;
-      if (state.settings.ambient && state.welcomeStep === null) {
+      if (
+        !state.pixel &&
+        !pixelSwitch.flight &&
+        state.settings.ambient &&
+        state.welcomeStep === null
+      ) {
         for (const node of main.querySelectorAll("[data-module]"))
           if (!existing.has(node.dataset.module))
             effects.play(

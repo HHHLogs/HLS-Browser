@@ -323,43 +323,46 @@ function studioControls() {
       section.append(el("small", tr("Нет записей")));
   }
   section.append(el("h2", tr("Оформление")));
-  const wallpaper = el("select");
-  wallpaper.ariaLabel = tr("Фон");
-  for (const [value, title] of Object.entries({
-    auto: "Фон HLS",
-    landscape: "Горы",
-    morning: "Рассвет",
-    ...(getImage() ? { custom: "Свой фон" } : {}),
-  }))
-    wallpaper.add(new Option(tr(title), value));
-  wallpaper.value = cfg.wallpaper;
-  wallpaper.onchange = () => editHome("wallpaper", wallpaper.value);
-  const file = el("input");
-  file.type = "file";
-  file.hidden = true;
-  file.accept = "image/jpeg,image/png,image/webp";
-  file.onchange = () => uploadImage(file.files[0]);
-  section.append(
-    row(
-      wallpaper,
-      button(tr("Выбрать файл"), () => file.click()),
-      file,
-    ),
-  );
-  if (getImage())
+  if (!state.pixel) {
+    const wallpaper = el("select");
+    wallpaper.ariaLabel = tr("Фон");
+    for (const [value, title] of Object.entries({
+      auto: "Фон HLS",
+      landscape: "Горы",
+      morning: "Рассвет",
+      ...(getImage() ? { custom: "Свой фон" } : {}),
+    }))
+      wallpaper.add(new Option(tr(title), value));
+    wallpaper.value = cfg.wallpaper;
+    wallpaper.onchange = () => editHome("wallpaper", wallpaper.value);
+    const file = el("input");
+    file.type = "file";
+    file.hidden = true;
+    file.accept = "image/jpeg,image/png,image/webp";
+    file.onchange = () => uploadImage(file.files[0]);
     section.append(
-      button(tr("Удалить свой фон"), () => {
-        if (state.incognito) privateImage = null;
-        else localStorage.removeItem("hls-wallpaper");
-        editHome("wallpaper", "auto");
-      }),
+      row(
+        wallpaper,
+        button(tr("Выбрать файл"), () => file.click()),
+        file,
+      ),
     );
+    if (getImage())
+      section.append(
+        button(tr("Удалить свой фон"), () => {
+          if (state.incognito) privateImage = null;
+          else localStorage.removeItem("hls-wallpaper");
+          editHome("wallpaper", "auto");
+        }),
+      );
+  } else section.append(...pixelOptions());
   for (const [key, title, max] of [
     ["blur", "Размытие", 20],
     ["dim", "Затемнение", 85],
     ["opacity", "Непрозрачность карточек", 100],
   ]) {
     const input = el("input");
+    if (state.pixel && key === "blur") continue;
     input.type = "range";
     input.min = 0;
     input.max = max;
@@ -369,11 +372,12 @@ function studioControls() {
     input.onchange = () => editHome(key, Number(input.value));
     section.append(row(el("span", tr(title)), input));
   }
-  for (const [key, label] of [
-    ["trail", "Звёздный след"],
-    ["ambient", "Фоновые анимации"],
-  ])
-    checkbox(tr(label), state.settings[key], (v) => send("setting", key, v));
+  if (!state.pixel)
+    for (const [key, label] of [
+      ["trail", "Звёздный след"],
+      ["ambient", "Фоновые анимации"],
+    ])
+      checkbox(tr(label), state.settings[key], (v) => send("setting", key, v));
   section.append(
     button(tr("Восстановить композицию"), () => editHome("reset"), "primary"),
   );

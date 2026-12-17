@@ -250,7 +250,7 @@ async function test() {
     () => win.contentView.children[0].getBounds().x === 0,
     "collapsed rail",
   );
-  await ui('document.querySelector(".logo").click()');
+  await ui('document.querySelector("#collapse").click()');
   await until(
     () => win.contentView.children[0].getBounds().x === 64,
     "expanded rail",

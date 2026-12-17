@@ -18,7 +18,13 @@ export const pages = {
   downloads: "Загрузки",
 };
 type Page = keyof typeof pages;
-type Tab = {
+type TabOptions = { pinned: boolean; group: string; muted: boolean };
+export type SavedSpace = {
+  urls: string[];
+  index: number;
+  options?: (TabOptions & { page: Page })[];
+};
+type Tab = TabOptions & {
   id: number;
   page: Page;
   url: string;
@@ -29,6 +35,67 @@ type Tab = {
 const SIDEBAR_WIDTH = 64;
 export class Tabs extends Workspace<Tab> {
   private seq = 0;
+  visible = true;
+  save(): SavedSpace {
+    return {
+      ...this.snapshot(),
+      options: this.items.map(({ pinned, group, muted, page }) => ({
+        pinned,
+        group,
+        muted,
+        page,
+      })),
+    };
+  }
+  restore(saved?: SavedSpace) {
+    if (!saved?.urls?.length) return;
+    for (const [i, url] of saved.urls.entries()) {
+      const meta = saved.options?.[i];
+      const page = meta && Object.hasOwn(pages, meta.page) ? meta.page : "home";
+      const tab = this.add(url, page, false);
+      tab.group =
+        typeof meta?.group === "string" ? meta.group.slice(0, 24) : "";
+      tab.pinned = meta?.pinned === true;
+      tab.muted = meta?.muted === true;
+    }
+    this.active = this.items[saved.index] || this.items[0];
+  }
+  activate() {
+    this.visible = true;
+    if (!this.active) this.add();
+    else this.select(this.active);
+  }
+  suspend() {
+    this.visible = false;
+    this.panelWidth = 0;
+    this.layout();
+  }
+  override move(id: number, target: number) {
+    const from = this.items.find((t) => t.id === id),
+      to = this.items.find((t) => t.id === target);
+    if (from && to && from.pinned === to.pinned) super.move(id, target);
+  }
+  organize(t: Tab, action: string, value: unknown) {
+    if (action === "mute") {
+      t.muted = !t.muted;
+      t.view?.webContents.setAudioMuted(t.muted);
+    } else if (action === "pin") {
+      this.items.splice(this.items.indexOf(t), 1);
+      t.pinned = !t.pinned;
+      this.items.splice(this.items.filter((item) => item.pinned).length, 0, t);
+    } else if (action === "group" && typeof value === "string") {
+      t.group = value.trim().slice(0, 24);
+      const last = this.items.findLast(
+        (item) =>
+          item !== t && item.group === t.group && item.pinned === t.pinned,
+      );
+      if (t.group && last) {
+        this.items.splice(this.items.indexOf(t), 1);
+        this.items.splice(this.items.indexOf(last) + 1, 0, t);
+      }
+    }
+    this.changed();
+  }
   private shown?: WebContentsView;
   private closed: string[] = [];
   finding = false;
@@ -51,16 +118,21 @@ export class Tabs extends Workspace<Tab> {
     readonly ctx: Context,
     readonly bind: (w: WebContents) => void,
     readonly changed: () => void,
+    readonly pixel = false,
   ) {
     super();
-    this.sidebarWidth = ctx.profile.settings.collapsed ? 0 : SIDEBAR_WIDTH;
+    this.sidebarWidth =
+      pixel || ctx.profile.settings.collapsed ? 0 : SIDEBAR_WIDTH;
   }
   get current() {
     return this.active?.view?.webContents;
   }
   add(url = "", page: Page = "home", select = true) {
     const t: Tab = {
-      id: ++this.seq,
+      id: this.pixel ? -++this.seq : ++this.seq,
+      pinned: false,
+      group: "",
+      muted: false,
       page,
       url: web(url),
       title: web(url) || pages[page],
@@ -75,6 +147,10 @@ export class Tabs extends Workspace<Tab> {
     if (!t) return;
     this.find(false);
     this.active = t;
+    if (!this.visible) {
+      this.changed();
+      return;
+    }
     if (t.url && !t.view) this.load(t, t.url);
     this.layout();
     if (t.view && !t.error) t.view.webContents.focus();
@@ -82,7 +158,8 @@ export class Tabs extends Workspace<Tab> {
     this.changed();
   }
   layout() {
-    const view = this.active?.error ? undefined : this.active?.view;
+    const view =
+      !this.visible || this.active?.error ? undefined : this.active?.view;
     if (this.shown !== view) {
       if (this.shown) this.win.contentView.removeChildView(this.shown);
       if (view) this.win.contentView.addChildView(view);
@@ -94,7 +171,14 @@ export class Tabs extends Workspace<Tab> {
       this.sidebarWidth,
       Math.min(this.panelWidth, width - 200),
     );
-    const y = 92 + (this.finding ? 36 : 0);
+    // Match the responsive header and toolbar in pixel.css, in CSS pixels.
+    const chromeHeight = this.pixel
+      ? Math.round(
+          Math.min(69, Math.max(45, height * 0.073)) +
+            Math.min(71, Math.max(47, height * 0.075)),
+        )
+      : 92;
+    const y = chromeHeight + (this.finding ? 36 : 0);
     view?.setBounds({
       x,
       y,
@@ -155,7 +239,7 @@ export class Tabs extends Workspace<Tab> {
         } else if (!w.isLoading()) this.fail(t, "Загрузка остановлена");
       } else this.fail(t, e.code || "Ошибка соединения");
     });
-    if (t === this.active) {
+    if (this.visible && t === this.active) {
       this.layout();
       w.focus();
     }
@@ -179,6 +263,7 @@ export class Tabs extends Workspace<Tab> {
     });
     const w = view.webContents;
     this.bind(w);
+    w.setAudioMuted(t.muted);
     const valid = () => t.view === view && !w.isDestroyed();
     const sync = () => {
       if (valid()) this.changed();
@@ -219,7 +304,12 @@ export class Tabs extends Workspace<Tab> {
       const url = t.url,
         origin = new URL(url).origin;
       const wanted = () =>
-        [profile.history, profile.shortcuts, profile.bookmarks].some((list) =>
+        [
+          profile.history,
+          profile.shortcuts,
+          profile.pixelShortcuts,
+          profile.bookmarks,
+        ].some((list) =>
           list.some((link) => new URL(link.url).origin === origin),
         );
       if (profile.icons[origin] || !wanted()) return;
@@ -284,7 +374,7 @@ export class Tabs extends Workspace<Tab> {
         );
     });
     w.on("found-in-page", (_, r) => {
-      if (valid() && t === this.active && this.finding)
+      if (this.visible && valid() && t === this.active && this.finding)
         this.win.webContents.send(
           "ui",
           "matches",
@@ -359,14 +449,19 @@ export class Tabs extends Workspace<Tab> {
       forward: h?.canGoForward(),
       zoom: Math.round((w?.zoomFactor || 1) * 100),
       finding: this.finding,
-      tabs: this.items.map(({ id, page, url, title, error, view }) => ({
-        id,
-        page,
-        url,
-        title: url ? title : this.ctx.profile.translate(pages[page]),
-        error: this.ctx.profile.translate(error),
-        loading: view?.webContents.isLoadingMainFrame(),
-      })),
+      tabs: this.items.map(
+        ({ id, page, url, title, error, view, group, pinned, muted }) => ({
+          group,
+          pinned,
+          muted,
+          id,
+          page,
+          url,
+          title: url ? title : this.ctx.profile.translate(pages[page]),
+          error: this.ctx.profile.translate(error),
+          loading: view?.webContents.isLoadingMainFrame(),
+        }),
+      ),
     };
   }
 }

@@ -117,7 +117,7 @@ function createIsland(send) {
     }
     target = next;
 
-    for (const control of [toggle, logo])
+    for (const control of [toggle])
       control.setAttribute("aria-expanded", String(expanded));
     if (!expanded && rail.contains(document.activeElement)) toggle.focus();
     if (progress === undefined || effects.instant || document.hidden)
@@ -139,6 +139,7 @@ function createIsland(send) {
     height = entry.contentRect.height;
     if (progress !== undefined) draw();
   }).observe(root);
-  logo.onclick = toggle.onclick = () => send("toggleIsland");
-  return { setExpanded };
+  logo.onclick = () => pixelSwitch.toggle();
+  toggle.onclick = () => send("toggleIsland");
+  return { setExpanded, finish };
 }

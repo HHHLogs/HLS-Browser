@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <title>HLS Browser</title>
     <link rel="stylesheet" href="style.css" />
@@ -12,10 +12,11 @@
     <link rel="stylesheet" href="welcome.css" />
     <link rel="stylesheet" href="night.css" />
     <link rel="stylesheet" href="shell.css" />
+    <link rel="stylesheet" href="pixel.css" />
   </head>
   <body class="booting">
     <header>
-      <button class="logo" title="Показать или скрыть боковую панель">
+      <button class="logo" title="HLS Browser">
         <img src="generated/app.png" alt="HLS" />
       </button>
       <span id="private" hidden>Приватно</span>
@@ -241,6 +242,7 @@
     <script src="ambient.js"></script>
     <script src="drawer.js"></script>
     <script src="studio.js"></script>
+    <script src="pixel.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

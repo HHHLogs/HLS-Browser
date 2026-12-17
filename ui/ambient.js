@@ -69,6 +69,7 @@ class AmbientController {
       home &&
       !effects.instant &&
       !this.root.dataset.transition &&
+      !this.root.hasAttribute("data-shifting") &&
       !document.querySelector("#welcome").open &&
       prefs;
     const ambient =

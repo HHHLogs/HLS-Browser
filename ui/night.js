@@ -165,7 +165,11 @@ class ThemeTransitionController {
     if (!this.flight) this.start(enabled);
   }
   apply(enabled) {
-    this.root.dataset.theme = enabled ? "night" : this.baseTheme;
+    this.root.dataset.theme = this.root.hasAttribute("data-pixel")
+      ? "pixel"
+      : enabled
+        ? "night"
+        : this.baseTheme;
   }
   finish() {
     const f = this.flight;

@@ -1,3 +1,4 @@
+import type { SavedSpace } from "./tabs";
 import { defaultHome, changeHome } from "./home";
 import { nightDefaults, readNightSetting } from "./night";
 import { readFile, rename, writeFile } from "node:fs/promises";
@@ -28,10 +29,19 @@ export const defaults = {
   turboMode: false,
   ambient: true,
   trail: true,
+  pixelDensity: 70,
+  pixelIntensity: 80,
+  pixelReduced: false,
 };
 export type Settings = typeof defaults;
 export function change(settings: Settings, key: string, value: unknown) {
   readNightSetting(settings, key, value);
+  if (
+    (key === "pixelDensity" || key === "pixelIntensity") &&
+    typeof value === "number" &&
+    Number.isFinite(value)
+  )
+    settings[key] = Math.max(0, Math.min(100, Math.round(value)));
   if (key === "language" && (value === "ru" || value === "en"))
     settings.language = value;
   if (key === "theme" && (value === "dark" || value === "light"))
@@ -59,6 +69,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "adblock" ||
       key === "turboMode" ||
       key === "ambient" ||
+      key === "pixelReduced" ||
       key === "trail" ||
       key === "turbo")
   )
@@ -73,6 +84,7 @@ export class Profile {
       : text;
   }
   studio = defaultHome();
+  pixelStudio = defaultHome();
   history: Link[] = [];
   icons: Record<string, string> = {};
   bookmarks: Link[] = [];
@@ -82,9 +94,10 @@ export class Profile {
     { title: "Roblox", url: "https://www.roblox.com/" },
     { title: "Шахматы", url: "https://www.chess.com/" },
   ];
+  pixelShortcuts = this.shortcuts.map((link) => ({ ...link }));
   transfers: Transfer[] = [];
   grants: Record<string, string[]> = {};
-  windows: { urls: string[]; index: number }[] = [];
+  windows: (SavedSpace & { pixel?: SavedSpace; inPixel?: boolean })[] = [];
   private pending = Promise.resolve();
   private timer?: NodeJS.Timeout;
   constructor(private file?: string) {}
@@ -109,6 +122,12 @@ export class Profile {
         link.title = pageTitle(link.url, link.title);
       for (const [key, value] of Object.entries(data.studio || {}))
         changeHome(this.studio, key, value);
+      for (const [key, value] of Object.entries(data.pixelStudio || {}))
+        changeHome(this.pixelStudio, key, value);
+      if (Array.isArray(data.pixelShortcuts))
+        this.pixelShortcuts = data.pixelShortcuts.filter((l: Link) =>
+          web(l.url),
+        );
       this.icons = data.icons || {};
       this.windows = data.windows;
       this.grants = data.grants;
@@ -146,6 +165,8 @@ export class Profile {
         welcomeStep: this.welcomeStep,
         icons: this.icons,
         studio: this.studio,
+        pixelStudio: this.pixelStudio,
+        pixelShortcuts: this.pixelShortcuts,
         settings,
         history,
         bookmarks,

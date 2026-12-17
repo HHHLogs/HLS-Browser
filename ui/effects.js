@@ -91,7 +91,12 @@ function installTooltips() {
       !current.error &&
       !document.querySelector("#drawer[data-open]")
     )
-      y = Math.min(y, 91 - tip.offsetHeight);
+      y = Math.min(
+        y,
+        document.querySelector("nav").getBoundingClientRect().bottom -
+          1 -
+          tip.offsetHeight,
+      );
     else if (y + tip.offsetHeight > innerHeight)
       y = r.top - tip.offsetHeight - 6;
     tip.style.left =
@@ -181,6 +186,10 @@ const tabMotion = new (class TabMotionController {
         node.id === "new" ? old.plus : old.items.get(node.dataset.tabId)?.r;
       old.items.delete(node.dataset.tabId);
       if (!prior) {
+        if (state.pixel) {
+          pixels.assemble(node);
+          continue;
+        }
         effects.play(
           node,
           [
@@ -226,6 +235,10 @@ const tabMotion = new (class TabMotionController {
         zIndex: 5,
       });
       document.body.append(ghost);
+      if (state.pixel) {
+        pixels.shatter(ghost, r);
+        continue;
+      }
       effects
         .play(
           ghost,

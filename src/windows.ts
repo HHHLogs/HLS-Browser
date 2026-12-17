@@ -54,7 +54,7 @@ function snapshot() {
   const open = [...windows].filter((b) => !b.ctx.incognito && b.tabs.active);
   if (open.length) {
     regular.profile.windows = regular.profile.settings.restore
-      ? open.map((b) => b.tabs.snapshot())
+      ? open.map((b) => b.save())
       : [];
     regular.profile.schedule();
   }
@@ -124,6 +124,34 @@ export class Browser {
     },
   });
   tabs: Tabs;
+  private standard: Tabs;
+  private pixel: Tabs;
+  private get inPixel() {
+    return this.tabs === this.pixel;
+  }
+  save() {
+    return {
+      ...this.standard.save(),
+      ...(this.pixel.items.length
+        ? { pixel: this.pixel.save(), inPixel: this.inPixel }
+        : {}),
+    };
+  }
+  // Only the active set may attach native child views. Inactive sets
+  // retain their actual Chromium documents and navigation stacks.
+  private switchSpace(animated: boolean) {
+    this.panel = "";
+    this.tabs.suspend();
+    this.tabs = this.inPixel ? this.standard : this.pixel;
+    this.tabs.covered = animated;
+    this.tabs.setSidebarWidth(
+      this.inPixel || this.ctx.profile.settings.collapsed ? 0 : 64,
+    );
+    this.tabs.activate();
+    this.refresh();
+    this.send("switched");
+    snapshot();
+  }
   private panel = "";
   private resumePage = false;
   private panelData() {
@@ -205,22 +233,28 @@ export class Browser {
       w = win.webContents;
     // Collapse repeated title/loading events before serializing tab state.
     let pending = false;
-    this.tabs = new Tabs(
-      win,
-      ctx,
-      (w) => this.bind(w),
-      () => {
-        if (pending) return;
-        pending = true;
-        setImmediate(() => {
-          pending = false;
-          if (windows.has(this)) {
-            snapshot();
-            this.render();
-          }
-        });
-      },
-    );
+    const create = (pixel: boolean) =>
+      new Tabs(
+        win,
+        ctx,
+        (w) => this.bind(w),
+        () => {
+          if (pending) return;
+          pending = true;
+          setImmediate(() => {
+            pending = false;
+            if (windows.has(this)) {
+              snapshot();
+              this.render();
+            }
+          });
+        },
+        pixel,
+      );
+    this.standard = create(false);
+    this.pixel = create(true);
+    this.tabs = this.standard;
+    this.pixel.visible = false;
     if (!ctx.incognito && ctx.profile.welcomeStep !== null && !wizard)
       wizard = this;
     windows.add(this);
@@ -248,7 +282,7 @@ export class Browser {
       if (
         !exiting &&
         !this.confirmedClose &&
-        this.tabs.items.length > 1 &&
+        this.standard.items.length + this.pixel.items.length > 1 &&
         wizard !== this
       ) {
         event.preventDefault();
@@ -266,17 +300,20 @@ export class Browser {
       if (wizard === this) wizard = undefined;
       windows.delete(this);
       ctx.listeners.delete(this.refresh);
-      for (const tab of this.tabs.items) this.tabs.dispose(tab);
+      for (const space of [this.standard, this.pixel])
+        for (const tab of space.items) space.dispose(tab);
       ctx.dispose();
       snapshot();
     });
     void w.loadFile(path.join(__dirname, "../ui/index.html"));
-    if (saved?.urls.length) {
-      for (const url of saved.urls) this.tabs.add(url, "home", false);
-      const selected = this.tabs.items[saved.index] || this.tabs.items[0];
-      if (wizard === this && selected.url) this.tabs.add();
-      else this.tabs.select(selected);
-    } else this.tabs.add();
+    this.standard.restore(saved);
+    this.pixel.restore(saved?.pixel);
+    if (saved?.inPixel && wizard !== this && this.pixel.active) {
+      this.standard.visible = false;
+      this.tabs = this.pixel;
+    }
+    if (wizard === this && this.tabs.active?.url) this.tabs.add();
+    else this.tabs.activate();
   }
   send(topic: string, data: unknown = null) {
     if (!this.win.isDestroyed())
@@ -292,6 +329,10 @@ export class Browser {
       t = this.tabs.active;
     this.send("state", {
       ...this.tabs.state(),
+      pixel: this.inPixel,
+      extensions: this.inPixel
+        ? this.ctx.session.extensions.getAllExtensions().map((e) => e.name)
+        : [],
       welcomeStep: wizard === this ? p.welcomeStep : null,
       incognito,
       max: this.win.isMaximized(),
@@ -341,7 +382,7 @@ export class Browser {
       home:
         t.page === "home"
           ? {
-              config: p.studio,
+              config: this.inPixel ? p.pixelStudio : p.studio,
               bookmarks: p.bookmarks,
               recent: p.history.slice(0, 6),
             }
@@ -352,7 +393,9 @@ export class Browser {
           : t.page === "downloads"
             ? p.transfers
             : t.page === "home"
-              ? p.shortcuts
+              ? this.inPixel
+                ? p.pixelShortcuts
+                : p.shortcuts
               : p[t.page],
     });
   };
@@ -434,7 +477,10 @@ export class Browser {
       ["find", "Найти на странице", "Ctrl+F"],
       ["settings", "Настройки", "Ctrl+,"],
     ];
-    if (!this.tabs.current && regular.profile.settings.nightModeEnabled) {
+    if (
+      !this.tabs.current &&
+      (this.inPixel || regular.profile.settings.nightModeEnabled)
+    ) {
       this.send(
         "nightMenu",
         items
@@ -504,6 +550,10 @@ export class Browser {
       w = x.current;
     const tab = x.items.find((v) => v.id === a);
     const s = p.settings;
+    const studioKey = this.inPixel ? "pixelStudio" : "studio",
+      linksKey = this.inPixel ? "pixelShortcuts" : "shortcuts";
+    if (action === "switchSpace" && (this.pendingDialog || wizard === this))
+      return this.send("switched");
     if (this.pendingDialog) {
       if (action === "answer") this.pendingDialog(a === true);
       return;
@@ -526,6 +576,7 @@ export class Browser {
       return;
     if (action === "welcome" && !ctx.incognito) {
       if (
+        !this.inPixel &&
         a === "restart" &&
         ((t.page === "settings" && !t.url) || this.panel === "settings")
       ) {
@@ -554,9 +605,23 @@ export class Browser {
       return this.send("defaultResult", result);
     }
     switch (action) {
+      case "switchSpace":
+        return this.switchSpace(a === true && !s.turboMode);
+      case "spaceReady":
+        if (!this.resumePage) {
+          x.covered = false;
+          x.layout();
+        }
+        return;
+      case "pin":
+      case "mute":
+      case "group":
+        if (tab) x.organize(tab, action, b);
+        return;
       case "welcomeClosed":
         return this.dismissWelcome();
       case "ready":
+        if (!this.resumePage) x.covered = false;
         if (!this.panel) x.panelWidth = 0;
         // After a shell reload there may be no exit animation to acknowledge.
         this.dismissWelcome();
@@ -605,7 +670,7 @@ export class Browser {
         return this.send("memory", { used, total: totalmem() / 1048576 });
       }
       case "background": {
-        const link = p.shortcuts.find((l) => l.url === a);
+        const link = p[linksKey].find((l) => l.url === a);
         if (link) x.add(link.url, "home", false).title = link.title;
         return;
       }
@@ -615,7 +680,7 @@ export class Browser {
           typeof a === "string" &&
           web(a) &&
           a.startsWith("https://") &&
-          p.shortcuts.some((l) => l.url === a)
+          p[linksKey].some((l) => l.url === a)
         )
           ctx.session.preconnect({ url: a, numSockets: 1 });
         return;
@@ -649,6 +714,39 @@ export class Browser {
       case "tabMenu":
         if (tab)
           Menu.buildFromTemplate([
+            {
+              label: this.tr(tab.pinned ? "Открепить" : "Закрепить"),
+              click: () => this.run("pin", tab.id),
+            },
+            {
+              label: this.tr(tab.muted ? "Включить звук" : "Выключить звук"),
+              click: () => this.run("mute", tab.id),
+            },
+            {
+              label: this.tr("Группа"),
+              submenu: [...new Set(x.items.map((i) => i.group).filter(Boolean))]
+                .map((group) => ({
+                  label: group,
+                  click: () => this.run("group", tab.id, group),
+                }))
+                .concat([
+                  {
+                    label: this.tr("Новая группа"),
+                    click: () =>
+                      this.run(
+                        "group",
+                        tab.id,
+                        this.tr("Группа") +
+                          " " +
+                          tab.id.toString().replace("-", ""),
+                      ),
+                  },
+                  {
+                    label: this.tr("Без группы"),
+                    click: () => this.run("group", tab.id, ""),
+                  },
+                ]),
+            },
             {
               label: this.tr("Дублировать"),
               click: () => this.run("duplicate", tab.id),
@@ -758,29 +856,37 @@ export class Browser {
       case "studio":
         if (t.url || t.page !== "home") return;
         if (a === "reset") {
-          p.studio = {
+          p[studioKey] = {
             ...defaultHome(),
-            notes: p.studio.notes,
-            tasks: p.studio.tasks,
-            pins: p.studio.pins,
+            notes: p[studioKey].notes,
+            tasks: p[studioKey].tasks,
+            pins: p[studioKey].pins,
           };
-          s.ambient = s.trail = true;
+          if (this.inPixel) {
+            s.pixelDensity = 70;
+            s.pixelIntensity = 80;
+            s.pixelReduced = false;
+          } else s.ambient = s.trail = true;
         } else if (a === "reorder") {
           if (!Array.isArray(b) || b.length !== 2) return;
           const [from, to] = b;
           if (
             ![from, to].every(
-              (i) => Number.isInteger(i) && i >= 0 && i < p.shortcuts.length,
+              (i) => Number.isInteger(i) && i >= 0 && i < p[linksKey].length,
             )
           )
             return;
-          p.shortcuts.splice(to, 0, p.shortcuts.splice(from, 1)[0]);
-        } else changeHome(p.studio, a, b);
+          p[linksKey].splice(to, 0, p[linksKey].splice(from, 1)[0]);
+        } else changeHome(p[studioKey], a, b);
         if (a === "notes") {
           p.schedule();
           for (const browser of windows)
-            if (browser !== this && browser.ctx === ctx)
-              browser.send("notes", p.studio.notes);
+            if (
+              browser !== this &&
+              browser.ctx === ctx &&
+              browser.inPixel === this.inPixel
+            )
+              browser.send("notes", p[studioKey].notes);
           return;
         }
         return ctx.update("home");
@@ -791,7 +897,7 @@ export class Browser {
             : "";
         if (!url) return this.send("notice", "Проверьте адрес сайта");
         remember(
-          p.shortcuts,
+          p[linksKey],
           { url, title: String(b || new URL(url).hostname).slice(0, 60) },
           24,
         );
@@ -799,14 +905,15 @@ export class Browser {
       }
       case "remove":
         {
-          const key: string = a;
-          if (key === "history" || key === "bookmarks" || key === "shortcuts") {
+          const key: string = a === "shortcuts" ? linksKey : a;
+          if (key === "history" || key === "bookmarks" || key === linksKey) {
             p[key] = p[key].filter((l) => l.url !== b);
             if (web(b)) {
               const origin = new URL(b).origin;
               if (
-                ![p.history, p.bookmarks, p.shortcuts].some((list) =>
-                  list.some((link) => new URL(link.url).origin === origin),
+                ![p.history, p.bookmarks, p.shortcuts, p.pixelShortcuts].some(
+                  (list) =>
+                    list.some((link) => new URL(link.url).origin === origin),
                 )
               )
                 delete p.icons[origin];
@@ -817,6 +924,7 @@ export class Browser {
       case "download":
         return ctx.downloads.act(a, b);
       case "panel":
+        if (this.inPixel && a && a !== "studio") return;
         if (
           ![
             "",
@@ -840,11 +948,14 @@ export class Browser {
         }
         return;
       case "islandWidth":
-        return x.setSidebarWidth(a);
+        if (!this.inPixel) x.setSidebarWidth(a);
+        return;
       case "toggleIsland":
+        if (this.inPixel) return;
         s.collapsed = !s.collapsed;
         return ctx.update("island");
       case "toggleNight":
+        if (this.inPixel) return;
         return night.set(
           "nightModeEnabled",
           !regular.profile.settings.nightModeEnabled,
