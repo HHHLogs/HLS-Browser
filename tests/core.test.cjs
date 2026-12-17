@@ -1,0 +1,193 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { mkdtemp, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const path = require("node:path");
+const { address, web } = require("../dist/navigation");
+const { Profile, change } = require("../dist/settings");
+const { remember, toggle } = require("../dist/library");
+const { Workspace } = require("../dist/workspace");
+
+test("HTTP, HTTPS, IDN, localhost and search", () => {
+  assert.equal(address("example.org", "Bing"), "https://example.org/");
+  assert.equal(
+    address("localhost:8080/test", "Google"),
+    "http://localhost:8080/test",
+  );
+  assert.equal(
+    address("пример.рф", "Google"),
+    "https://xn--e1afmkfd.xn--p1ai/",
+  );
+  assert.equal(
+    address("  hls & тест  ", "DuckDuckGo"),
+    "https://duckduckgo.com/?q=" + encodeURIComponent("hls & тест"),
+  );
+  assert.equal(
+    address("http://example.org/path", "Google"),
+    "http://example.org/path",
+  );
+});
+test("reject privileged schemes and credentials", () => {
+  for (const input of [
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "data:text/html,hi",
+    "https://bad@example.org",
+    "chrome://settings",
+    "about:blank",
+  ]) {
+    assert.equal(web(input), "");
+    assert.equal(address(input, "Google"), "");
+  }
+});
+test("history deduplication, retention and bookmarks", () => {
+  const list = [];
+  for (const url of ["a", "b", "c", "b"]) remember(list, { url }, 2);
+  assert.deepEqual(
+    list.map((x) => x.url),
+    ["b", "c"],
+  );
+  toggle(list, { url: "c" });
+  assert.equal(list.length, 1);
+  toggle(list, { url: "c" });
+  assert.equal(list.length, 2);
+});
+test("workspace preserves selection across reorder", () => {
+  const w = new Workspace();
+  w.items = [
+    { id: 1, url: "a" },
+    { id: 2, url: "b" },
+    { id: 3, url: "c" },
+  ];
+  w.active = w.items[0];
+  w.move(1, 3);
+  w.move(12, 1);
+  assert.deepEqual(w.snapshot(), { urls: ["b", "c", "a"], index: 2 });
+});
+test("profile round trip, validated settings and interrupted transfer", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "hls-unit-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "profile.json");
+  const p = new Profile(file);
+  change(p.settings, "zoom", 999);
+  change(p.settings, "engine", "__proto__");
+  assert.equal(p.settings.zoom, 100);
+  assert.equal(p.settings.engine, "Google");
+  change(p.settings, "engine", "Bing");
+  p.transfers.push({ status: "progressing" });
+  p.windows = [{ urls: ["https://example.org/", ""], index: 1 }];
+  p.bookmarks.push({ url: "https://example.org/", title: "Example" });
+  p.grants = { "https://example.org": ["notifications"] };
+  const first = p.flush();
+  change(p.settings, "compact", true);
+  await Promise.all([first, p.flush()]);
+  const q = new Profile(file);
+  await q.load();
+  for (const k of ["settings", "windows", "grants", "bookmarks"])
+    assert.deepEqual(q[k], p[k]);
+  assert.equal(q.transfers[0].status, "interrupted");
+});
+test("permission policy requires explicit grant, matching origin and HTTPS", () => {
+  const { allowed } = require("../dist/permissions");
+  const origin = "https://example.org";
+  const grants = { [origin]: ["media", "unknown"] };
+  assert.equal(allowed(grants, origin + "/video", "media", origin), true);
+  assert.equal(allowed(grants, origin, "media", "https://other.org"), false);
+  assert.equal(allowed(grants, origin, "media", origin + ":8080"), false);
+  assert.equal(allowed(grants, origin, "unknown", origin), false);
+  assert.equal(allowed({}, origin, "notifications", origin), false);
+  assert.equal(
+    allowed(
+      { "http://example.org": ["media"] },
+      "http://example.org",
+      "media",
+      "http://example.org",
+    ),
+    false,
+  );
+});
+
+test("Welcome defaults, supported locales and profile migration", async () => {
+  const { systemLanguage } = require("../dist/settings");
+  assert.equal(systemLanguage("ru-RU"), "ru");
+  assert.equal(systemLanguage("en-GB"), "en");
+  assert.equal(systemLanguage("es-ES"), "en");
+  const folder = await mkdtemp(path.join(tmpdir(), "hls-migration-"));
+  try {
+    const file = path.join(folder, "profile.json");
+    const profile = new Profile(file);
+    await profile.load();
+    assert.equal(profile.welcomeStep, 0);
+    for (const value of ["night", "pixel", "auto"])
+      change(profile.settings, "theme", value);
+    assert.equal(profile.settings.theme, "dark");
+    change(profile.settings, "language", "fr");
+    assert.equal(profile.settings.language, "ru");
+    change(profile.settings, "engine", "Bing");
+    await profile.flush();
+    const { readFile, writeFile } = require("node:fs/promises");
+    const old = JSON.parse(await readFile(file));
+    delete old.welcomeStep;
+    delete old.settings.theme;
+    await writeFile(file, JSON.stringify(old));
+    const migrated = new Profile(file);
+    await migrated.load();
+    assert.equal(migrated.welcomeStep, null);
+    assert.equal(migrated.settings.engine, "Bing");
+    assert.equal(migrated.settings.theme, "dark");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+const { NightModeController, scheduledNight } = require("../dist/night");
+const at = (h, m = 0) => new Date(2026, 1, 22, h, m);
+test("night schedule uses local time, inclusive start, exclusive end", () => {
+  for (const [hour, minute, on] of [
+    [20, 59, false],
+    [21, 0, true],
+    [23, 47, true],
+    [0, 0, true],
+    [6, 59, true],
+    [7, 0, false],
+  ]) {
+    assert.equal(scheduledNight("21:00", "07:00", at(hour, minute)), on);
+  }
+  assert(!scheduledNight("09:30", "11:30", at(9, 29)));
+  assert(scheduledNight("09:30", "11:30", at(9, 30)));
+  assert(!scheduledNight("09:30", "11:30", at(11, 30)));
+  assert(!scheduledNight("09:30", "09:30", at(12)));
+});
+test("automatic switching, manual override until boundary and restart", () => {
+  const s = new Profile().settings;
+  let updates = 0;
+  let night = new NightModeController(s, () => updates++);
+  try {
+    assert.equal(s.nightModeActivation, "manual");
+    night.check(at(23));
+    assert.equal(s.nightModeEnabled, false);
+    night.set("nightModeActivation", "scheduled", at(0));
+    assert.equal(s.nightModeEnabled, true);
+    night.set("nightModeEnabled", false, at(1));
+    assert.equal(s.nightOverrideUntil, at(7).getTime());
+    night.stop();
+    night = new NightModeController(s, () => updates++);
+    night.check(at(2));
+    assert.equal(s.nightModeEnabled, false);
+    night.check(at(7));
+    assert.equal(s.nightOverrideUntil, 0);
+    night.check(at(21));
+    assert.equal(s.nightModeEnabled, true);
+    night.check(at(22));
+    assert.equal(updates, 3);
+    night.set("nightStart", "07:00", at(22));
+    night.set("nightStart", "25:61", at(22));
+    assert.equal(s.nightStart, "21:00");
+    night.set("nightModeActivation", "manual", at(22));
+    night.check(at(12));
+    assert.equal(s.nightModeEnabled, true);
+    assert.equal(s.theme, "dark");
+  } finally {
+    night.stop();
+  }
+});

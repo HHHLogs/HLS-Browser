@@ -1,0 +1,411 @@
+const { app, BrowserWindow, webContents, dialog } = require("electron");
+const { readFileSync, readdirSync } = require("node:fs");
+
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const { createServer } = require("node:http");
+const { setTimeout: wait } = require("node:timers/promises");
+const [root, phase] = process.argv.slice(2);
+if (phase === "restart")
+  app.commandLine.appendSwitch("force-prefers-reduced-motion");
+app.setPath("userData", root);
+app.setPath("sessionData", root);
+app.setPath("downloads", root);
+app.getPreferredSystemLanguages = () => [
+  phase === "browse" ? "ru-RU" : "en-US",
+];
+require("../dist/main");
+const server = createServer((req, res) => {
+  if (req.url === "/file") {
+    res.setHeader("Content-Disposition", 'attachment; filename="sample.txt"');
+    res.end("HLS test file");
+  } else {
+    res.setHeader("Content-Type", "text/html");
+    res.end(
+      "<title>Test " +
+        req.url +
+        '</title><h1>HLS marker</h1><a href="/two">Next</a><a id="file" href="/file">Download</a>',
+    );
+  }
+});
+async function until(check, step) {
+  for (let i = 0; i < 120; i++) {
+    if (await check()) {
+      console.log("PASS", step);
+      return;
+    }
+    await wait(50);
+  }
+  throw Error("timeout: " + step);
+}
+const run = (w) => (code) => w.webContents.executeJavaScript(code, true);
+async function test() {
+  const port =
+    phase === "restart"
+      ? Number(
+          new URL(
+            JSON.parse(readFileSync(path.join(root, "profile.json"))).windows[0]
+              .urls[1],
+          ).port,
+        )
+      : 0;
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const base = "http://127.0.0.1:" + server.address().port;
+  await until(() => BrowserWindow.getAllWindows().length, "window");
+  const win = BrowserWindow.getAllWindows()[0],
+    ui = run(win);
+  if (phase === "browse") {
+    await until(
+      () => ui('!!document.querySelector("#welcome[open] [data-move=skip]")'),
+      "clean profile",
+    );
+    await ui('document.querySelector("#welcome [data-move=skip]").click()');
+    await until(
+      () => ui('!document.querySelector("#welcome").open'),
+      "skip wizard",
+    );
+  } else {
+    await until(
+      () =>
+        ui(
+          '!document.body.classList.contains("booting") && !document.querySelector("#welcome").open && document.documentElement.lang==="ru"',
+        ),
+      "skip remembered across restart",
+    );
+  }
+  const toggle = () => ui('document.querySelector("#collapse").click()');
+  const islandAt = (phase) =>
+    ui(
+      'document.querySelector("#island").dataset.phase === ' +
+        JSON.stringify(phase),
+    );
+  if (phase === "restart") {
+    await until(
+      () =>
+        ui(
+          'document.querySelectorAll(".tab").length===2 && document.querySelector("#home").hidden && !!document.querySelector(".remove")',
+        ),
+      "restart settings, shortcut and tab count",
+    );
+    assert.equal(win.contentView.children.length, 0);
+    assert(await ui('matchMedia("(prefers-reduced-motion: reduce)").matches'));
+    await toggle();
+    await until(() => islandAt("closed"), "reduced motion collapse");
+    await toggle();
+    await until(() => islandAt("open"), "reduced motion expand");
+    await ui('document.querySelector(".tab:last-child").click()');
+    await until(
+      () => ui('document.querySelector("#url").value.endsWith("/restored")'),
+      "lazy restore",
+    );
+    await until(
+      () =>
+        win.contentView.children[0]?.webContents.getTitle() ===
+        "Test /restored",
+      "restored document loaded",
+    );
+    return;
+  }
+  await until(() => ui('!!document.querySelector(".search")'), "home");
+  await until(() => islandAt("open"), "island initial state");
+  const original = win.getContentSize();
+  await toggle();
+  if (!(await ui('matchMedia("(prefers-reduced-motion: reduce)").matches'))) {
+    await until(
+      () =>
+        ui(
+          'document.querySelector("#island").dataset.phase === "closing" && document.querySelector("#drop").getBBox().height < 380',
+        ),
+      "contracting drop",
+    );
+  }
+  win.setContentSize(740, 490);
+  await toggle();
+  await until(() => islandAt("open"), "reverse while resizing");
+  await until(
+    () =>
+      ui(`[...document.querySelectorAll('#rail button')].every(button=>{
+    const r=button.getBoundingClientRect()
+    return r.bottom<innerHeight && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===button
+  })`),
+    "island controls fit at minimum size",
+  );
+  await ui('for(let i=0;i<11;i++)document.querySelector("#collapse").click()');
+  await until(() => islandAt("closed"), "rapid toggles settle closed");
+  assert(
+    await ui(
+      'document.querySelector("#rail").inert && document.querySelector("#collapse").ariaExpanded==="false"',
+    ),
+  );
+  win.setContentSize(...original);
+  await toggle();
+  await until(() => islandAt("open"), "island opens after rapid toggles");
+  const cmd = (name, ...args) =>
+    ui("window.hls.send(..." + JSON.stringify([name, ...args]) + ")");
+  await until(
+    () =>
+      ui(
+        'document.querySelector(".logo img").naturalWidth===256 && document.querySelector(".start img").naturalWidth>0 && document.querySelector("progress").value>0',
+      ),
+    "branding and memory",
+  );
+  await ui('document.querySelector("#turbo").click()');
+  await until(
+    () => ui('document.querySelector("#turbo").ariaPressed==="true"'),
+    "Turbo toggle",
+  );
+  await ui('document.querySelector("#adblock").click()');
+  await until(
+    () => ui('document.querySelector("#adblock").ariaPressed==="false"'),
+    "AdBlock toggle",
+  );
+  await ui('document.querySelector("#new").click()');
+  await until(
+    () => ui('document.querySelectorAll(".tab").length===2'),
+    "new tab",
+  );
+  await ui(`{
+ const [a,b]=document.querySelectorAll('.tab')
+ const dataTransfer=new DataTransfer()
+ b.dispatchEvent(new DragEvent('dragstart',{dataTransfer}))
+ a.dispatchEvent(new DragEvent('drop',{dataTransfer}))
+}`);
+  await until(
+    () => ui('document.querySelector(".tab").classList.contains("active")'),
+    "move tab",
+  );
+  await cmd("shortcut", base, "Local");
+  await until(
+    () =>
+      ui('document.querySelector(".tile button").title.startsWith("Local")'),
+    "shortcut",
+  );
+  await ui('document.querySelector(".tile button").click()');
+  await until(
+    () =>
+      ui(
+        'document.querySelector("#url").value.endsWith("/") && !document.querySelector(".loading")',
+      ),
+    "open",
+  );
+  const guest = webContents
+    .getAllWebContents()
+    .find((w) => w.getURL() === base + "/");
+  assert(guest);
+  await guest.executeJavaScript("window.islandMarker = 'still loaded'");
+  assert.equal(win.contentView.children[0].getBounds().y, 112);
+  assert.equal(win.contentView.children[0].getBounds().x, 78);
+  await ui('document.querySelector("#collapse").click()');
+  await until(
+    () => win.contentView.children[0].getBounds().x === 0,
+    "collapsed rail",
+  );
+  await ui('document.querySelector(".logo").click()');
+  await until(
+    () => win.contentView.children[0].getBounds().x === 78,
+    "expanded rail",
+  );
+  await until(() => islandAt("open"), "island open over live page");
+  assert.equal(win.contentView.children[0].webContents.id, guest.id);
+  assert.equal(
+    await guest.executeJavaScript("window.islandMarker"),
+    "still loaded",
+  );
+  assert.equal(
+    await guest.executeJavaScript(
+      "typeof window.hls + typeof require + typeof process",
+    ),
+    "undefinedundefinedundefined",
+  );
+  await guest.executeJavaScript(
+    'document.cookie="hls=yes";document.querySelector("a").click()',
+    true,
+  );
+  await until(
+    () =>
+      ui(
+        '!document.querySelector("#back").disabled && document.querySelector("#url").value.endsWith("two")',
+      ),
+    "link",
+  );
+  await cmd("back");
+  await until(
+    () => guest.getURL() === base + "/" && !guest.isLoading(),
+    "back",
+  );
+  await cmd("forward");
+  await until(
+    () => guest.getURL() === base + "/two" && !guest.isLoading(),
+    "forward",
+  );
+  await cmd("bookmark");
+  await until(
+    () => ui('document.querySelector("#bookmark").textContent==="★"'),
+    "bookmark",
+  );
+  await cmd("in");
+  await until(() => guest.zoomFactor > 1, "zoom");
+  await cmd("find");
+  await cmd("text", "marker", 0);
+  await until(
+    () => ui('document.querySelector("#matches").textContent==="1 / 1"'),
+    "find",
+  );
+  await cmd("endFind");
+  await cmd("private");
+  await until(
+    () => BrowserWindow.getAllWindows().length === 2,
+    "private window",
+  );
+  const priv = BrowserWindow.getAllWindows().find((w) => w !== win);
+  await until(
+    () => run(priv)('!!document.querySelector(".search")'),
+    "private home",
+  );
+  await run(priv)('window.hls.send("go",' + JSON.stringify(base) + ")");
+  await until(
+    () => priv.contentView.children[0]?.webContents.getURL() === base + "/",
+    "private page",
+  );
+  const other = priv.contentView.children[0].webContents;
+  assert.equal(other.session.isPersistent(), false);
+  assert.equal((await other.session.cookies.get({ url: base })).length, 0);
+  assert.equal((await guest.session.cookies.get({ url: base })).length, 1);
+  priv.close();
+  const originalConfirm = dialog.showMessageBox;
+  dialog.showMessageBox = async () => ({ response: 1 });
+  try {
+    await cmd("clear", "cookies");
+    await until(
+      async () => !(await guest.session.cookies.get({ url: base })).length,
+      "clear cookies",
+    );
+    await ui('document.querySelector("output").hidden=true');
+    await cmd("clear", "cache");
+    await until(
+      () => ui('!document.querySelector("output").hidden'),
+      "clear cache returned",
+    );
+  } finally {
+    dialog.showMessageBox = originalConfirm;
+  }
+  await cmd("setting", "ask", false);
+  await guest.executeJavaScript('document.querySelector("#file").click()');
+  await until(
+    () => readdirSync(root).some((n) => n.endsWith("sample.txt")),
+    "download",
+  );
+  assert.equal(
+    readFileSync(
+      path.join(
+        root,
+        readdirSync(root).find((n) => n.endsWith("sample.txt")),
+      ),
+      "utf8",
+    ),
+    "HLS test file",
+  );
+  await cmd("downloads");
+  await until(
+    () => ui('document.body.innerText.includes("Скачано")'),
+    "downloads manager",
+  );
+  await cmd("history");
+  await until(() => ui('document.body.innerText.includes("/two")'), "history");
+  await cmd("settings");
+  await until(
+    () => ui('!!document.querySelector("#setting-engine")'),
+    "settings",
+  );
+  await ui('document.querySelector("#setting-home").click()');
+  await until(
+    () => ui('document.querySelector("#home").hidden'),
+    "toggle home",
+  );
+  await until(() => {
+    try {
+      return (
+        JSON.parse(readFileSync(path.join(root, "profile.json"))).settings
+          .home === false
+      );
+    } catch {
+      return false;
+    }
+  }, "profile written");
+  await cmd("close", 2);
+  await until(() => guest.isDestroyed(), "closed guest disposed");
+  await cmd("go", base + "/restored");
+  await until(
+    () =>
+      win.contentView.children[0]?.webContents.getURL() === base + "/restored",
+    "restoration target",
+  );
+  const target = win.contentView.children[0].webContents;
+  target.forcefullyCrashRenderer();
+  await until(
+    () => ui('document.body.innerText.includes("Процесс страницы")'),
+    "crash notice",
+  );
+  await cmd("reload");
+  await until(
+    () =>
+      win.contentView.children[0]?.webContents.getURL() ===
+        base + "/restored" &&
+      !win.contentView.children[0].webContents.isLoading(),
+    "recover",
+  );
+  const recovered = win.contentView.children[0].webContents;
+  recovered.sendInputEvent({
+    type: "keyDown",
+    keyCode: "T",
+    modifiers: ["control"],
+  });
+  recovered.sendInputEvent({
+    type: "keyUp",
+    keyCode: "T",
+    modifiers: ["control"],
+  });
+  await until(
+    () => ui('!!document.querySelector(".search")'),
+    "Ctrl+T from guest",
+  );
+  await cmd("go", "http://127.0.0.1:1/");
+  await until(
+    () => ui('document.body.innerText.includes("Не удалось открыть")'),
+    "failed navigation",
+  );
+  await cmd("close");
+  await cmd("select", 1);
+  await until(() => ui('!!document.querySelector(".search")'), "back to home");
+  await cmd("close", 3);
+  await cmd("close", 4);
+
+  await until(
+    () =>
+      ui(
+        'document.querySelectorAll(".tab").length===2 && document.querySelector(".tab").classList.contains("active")',
+      ),
+    "final workspace",
+  );
+  console.log("Smoke OK");
+}
+app.on("web-contents-created", (_, w) =>
+  w.on("console-message", (d) => {
+    if (d.level === "error") console.error(d.message);
+  }),
+);
+app
+  .whenReady()
+  .then(test)
+  .then(() => {
+    server.close();
+    app.quit();
+  })
+  .catch((e) => {
+    console.error(e);
+    app.exit(1);
+  });
+setTimeout(() => {
+  console.error("Smoke timed out");
+  app.exit(1);
+}, 35000);

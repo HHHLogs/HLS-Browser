@@ -1,0 +1,50 @@
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .tab,
+  .search,
+  #address,
+  .engine {
+    transition:
+      background-color var(--quick),
+      color var(--quick),
+      box-shadow var(--ease),
+      border-color var(--ease),
+      opacity var(--quick);
+  }
+  .tab.selected-now {
+    animation: highlight var(--ease) ease-out;
+  }
+  .search:focus-within {
+    transform: scale(1.012);
+  }
+  .search {
+    transition:
+      transform var(--ease),
+      box-shadow var(--ease),
+      border-color var(--ease);
+  }
+  #popup:popover-open,
+  dialog[open]:not(#welcome) {
+    animation: reveal var(--quick) ease-out;
+  }
+  .loading:before {
+    animation: loading 0.8s linear infinite;
+  }
+  @keyframes loading {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @keyframes highlight {
+    from {
+      box-shadow: none;
+      opacity: var(--dim);
+    }
+  }
+}

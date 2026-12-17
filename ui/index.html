@@ -1,1 +1,240 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'"><title>HLS Browser</title><link rel="stylesheet" href="style.css"></head><body><header><button id="pixel" title="Pixel Mode (preview)">▦</button><strong>HLS</strong><div id="tabs"></div><button id="new">+</button><button id="night" title="Night Mode">✦✧</button></header><nav><button id="back">←</button><button id="forward">→</button><button id="reload">↻</button><form id="address"><input id="url" placeholder="Поиск или адрес сайта" autocomplete="off"></form></nav><script src="renderer.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>HLS Browser</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="light.css" />
+    <link rel="stylesheet" href="welcome.css" />
+    <link rel="stylesheet" href="night.css" />
+  </head>
+  <body class="booting">
+    <header>
+      <button class="logo" title="Показать или скрыть боковую панель">
+        <img src="generated/app.png" alt="HLS" />
+      </button>
+      <span id="private" hidden>Приватно</span>
+      <div id="tabs" role="tablist"></div>
+      <button
+        id="new"
+        data-action="new"
+        data-icon="plus"
+        title="Новая вкладка (Ctrl+T)"
+      ></button>
+      <div class="drag"></div>
+      <button
+        id="night"
+        data-action="toggleNight"
+        aria-pressed="false"
+        aria-label="Night Mode"
+      >
+        <svg viewBox="0 0 28 28" aria-hidden="true">
+          <path
+            d="M11 6C12.5 13.7 13.5 14.8 21 16.2C13.5 17.7 12.5 18.8 11 26.4C9.5 18.8 8.5 17.7 1 16.2C8.5 14.8 9.5 13.7 11 6Z"
+          />
+          <path
+            d="M21 1C21.9 5.5 22.5 6.1 27 7C22.5 7.9 21.9 8.5 21 13C20.1 8.5 19.5 7.9 15 7C19.5 6.1 20.1 5.5 21 1Z"
+          />
+        </svg>
+      </button>
+      <button
+        class="window"
+        data-action="min"
+        data-icon="minus"
+        title="Свернуть"
+      ></button>
+      <button
+        class="window"
+        id="max"
+        data-action="max"
+        title="Развернуть"
+      ></button>
+      <button
+        class="window"
+        data-action="quit"
+        data-icon="x"
+        title="Закрыть окно"
+      ></button>
+    </header>
+    <nav>
+      <button
+        data-action="back"
+        id="back"
+        data-icon="arrow-left"
+        title="Назад"
+      ></button>
+      <button
+        data-action="forward"
+        id="forward"
+        data-icon="arrow-right"
+        title="Вперёд"
+      ></button>
+      <button data-action="reload" id="reload" title="Обновить"></button>
+      <form id="address">
+        <span data-icon="search" id="magnify"></span>
+        <small id="scheme"></small>
+        <input
+          id="url"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Введите запрос или адрес"
+          aria-label="Адресная строка"
+        />
+        <button
+          type="button"
+          id="zoom"
+          data-action="reset"
+          title="Сбросить масштаб"
+        ></button>
+      </form>
+      <label class="engine"
+        ><i id="provider"></i
+        ><select id="engine" aria-label="Поисковая система"></select
+        ><span data-icon="chevron-down"></span
+      ></label>
+      <button id="bookmark" title="Закладка (Ctrl+D)"></button>
+      <button
+        data-action="menu"
+        data-icon="ellipsis-vertical"
+        title="Главное меню"
+      ></button>
+    </nav>
+    <aside id="island" aria-label="Боковая панель">
+      <svg
+        class="island-surface"
+        aria-hidden="true"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <linearGradient id="rim" x1="0" y1="0" x2="0.83" y2="1">
+            <stop stop-color="#cdf6ff" stop-opacity=".86" />
+            <stop offset=".16" stop-color="#52bbff" stop-opacity=".56" />
+            <stop offset=".54" stop-color="#9fdcff" stop-opacity=".13" />
+            <stop offset=".84" stop-color="#539bff" stop-opacity=".35" />
+            <stop offset="1" stop-color="#6ddfff" stop-opacity=".78" />
+          </linearGradient>
+          <linearGradient id="lens">
+            <stop stop-color="#71cfff" stop-opacity=".19" />
+            <stop offset=".14" stop-color="#61b9ff" stop-opacity=".025" />
+            <stop offset=".82" stop-color="#266df9" stop-opacity=".035" />
+            <stop offset="1" stop-color="#5099ff" stop-opacity=".16" />
+          </linearGradient>
+          <path id="drop" />
+          <clipPath id="island-clip"><use href="#drop" /></clipPath>
+        </defs>
+        <use
+          href="#drop"
+          fill="url(#lens)"
+          stroke="url(#rim)"
+          stroke-width="1.2"
+        />
+      </svg>
+      <div class="island-glass" aria-hidden="true"></div>
+      <button id="collapse" aria-controls="rail" title="Свернуть панель">
+        <span data-icon="chevron-down"></span>
+      </button>
+      <div id="rail">
+        <button
+          data-action="home"
+          id="home"
+          data-icon="house"
+          title="Главная"
+        ></button>
+        <button
+          id="overview"
+          data-icon="layout-grid"
+          title="Все вкладки"
+        ></button>
+        <button
+          data-action="window"
+          data-icon="panels-top-left"
+          title="Новое окно"
+        ></button>
+        <button
+          data-action="history"
+          data-icon="clock"
+          title="История"
+        ></button>
+        <button
+          data-action="bookmarks"
+          data-icon="bookmark"
+          title="Закладки"
+        ></button>
+        <button
+          data-action="downloads"
+          data-icon="download"
+          title="Загрузки"
+        ></button>
+        <button
+          data-action="menu"
+          data-icon="puzzle"
+          title="Инструменты браузера"
+        ></button>
+        <button
+          data-action="settings"
+          data-icon="settings"
+          title="Настройки"
+        ></button>
+      </div>
+    </aside>
+    <form id="find" hidden>
+      <input id="needle" placeholder="Найти на странице" /><span
+        id="matches"
+      ></span
+      ><button type="button" id="previous" title="Предыдущее">↑</button
+      ><button title="Следующее">↓</button
+      ><button type="button" data-action="endFind" title="Закрыть поиск">
+        ×
+      </button>
+    </form>
+    <main></main>
+    <dialog>
+      <form id="shortcut">
+        <h2>Добавить ярлык</h2>
+        <label>Название<input name="label" maxlength="60" /></label>
+        <label
+          >Адрес сайта<input name="site" placeholder="example.org" required
+        /></label>
+        <button type="button" id="cancel">Отмена</button
+        ><button class="primary">Добавить</button>
+      </form>
+    </dialog>
+    <div id="popup" popover></div>
+    <output hidden></output>
+    <dialog id="welcome" aria-labelledby="welcome-title">
+      <div class="welcome-bar">
+        <div class="welcome-brand">
+          <img src="generated/app.png" alt="" />HLS Browser
+        </div>
+        <button data-action="min" data-icon="minus" title="Свернуть"></button>
+        <button
+          data-action="max"
+          data-icon="square"
+          title="Развернуть"
+        ></button>
+        <button data-action="quit" data-icon="x" title="Закрыть окно"></button>
+      </div>
+      <div class="welcome-center">
+        <div class="welcome-panel"></div>
+      </div>
+      <div
+        class="welcome-progress"
+        role="progressbar"
+        aria-valuemin="1"
+        aria-valuemax="7"
+      ></div>
+    </dialog>
+    <script src="generated/locale.js"></script>
+    <script src="locale.js"></script>
+    <script src="moon.js"></script>
+    <script src="night.js"></script>
+    <script src="theme.js"></script>
+    <script src="welcome.js"></script>
+    <script src="island.js"></script>
+    <script src="renderer.js"></script>
+  </body>
+</html>

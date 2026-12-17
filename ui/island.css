@@ -1,0 +1,143 @@
+#island {
+  --ice: #8deaff;
+  --edge: #39aaff;
+  --body-glass: #061528a3;
+  position: absolute;
+  left: 0;
+  top: var(--top);
+  width: var(--rail);
+  height: min(514px, calc(100% - var(--top) - 7px));
+  isolation: isolate;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+}
+#island:not([data-phase]) {
+  visibility: hidden;
+}
+#island .island-surface,
+.island-glass {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#island .island-surface {
+  z-index: 1;
+  stroke: none;
+  overflow: visible;
+  filter: drop-shadow(0 0 5px #1683ff4a) drop-shadow(0 6px 8px #0009);
+}
+.island-glass {
+  clip-path: url(#island-clip);
+  backdrop-filter: blur(14px) saturate(150%);
+  background:
+    radial-gradient(ellipse 48px 60px at 33% 5px, #52dfff47, transparent),
+    linear-gradient(
+      105deg,
+      #296cbd55,
+      transparent 32%,
+      #06172c2e 69%,
+      #3477c63b
+    ),
+    var(--body-glass);
+}
+#island.simple .island-glass {
+  backdrop-filter: none;
+  --body-glass: #07182ded;
+}
+#island.simple .island-surface {
+  filter: none;
+}
+#collapse,
+#rail {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  transform: translateX(-50%);
+}
+#collapse {
+  pointer-events: auto;
+  top: 7px;
+  width: 54px;
+  height: 42px;
+  border-radius: var(--pill);
+  color: var(--ice);
+  padding: 0;
+}
+#collapse:hover {
+  background: transparent;
+  color: white;
+}
+#collapse span {
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 0 5px var(--edge));
+}
+#collapse svg {
+  width: 23px;
+  height: 23px;
+  stroke-width: 2;
+}
+#rail {
+  top: 54px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  align-items: center;
+  width: 52px;
+}
+#rail button {
+  pointer-events: auto;
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  max-height: 48px;
+  width: 46px;
+  border-radius: var(--pill);
+  padding: 0;
+  color: #dfedff;
+  opacity: 0;
+  transition-property: background-color, color, box-shadow;
+}
+#rail[inert] button,
+#rail button[inert] {
+  pointer-events: none;
+}
+#island:is([data-phase="opening"], [data-phase="closing"]) #rail button {
+  will-change: opacity, transform;
+}
+#rail button:hover,
+#rail .chosen {
+  color: var(--ice);
+  background: radial-gradient(ellipse at 50% 90%, #078eff66, #137cfd22);
+  box-shadow:
+    inset 0 1px 0 #8ceaff5e,
+    inset 0 -1px 0 #41ceffa6,
+    0 0 12px #1474ff38;
+}
+#rail .chosen svg {
+  filter: drop-shadow(0 0 5px var(--edge));
+}
+#rail .chosen:after {
+  content: "";
+  position: absolute;
+  height: 3px;
+  bottom: 1px;
+  width: 14px;
+  border-radius: var(--pill);
+  background: var(--ice);
+  box-shadow: var(--glow);
+}
+#rail svg {
+  width: 23px;
+  height: 23px;
+  stroke-width: 1.6;
+}
+@media (max-height: 550px) {
+  #rail svg {
+    width: 21px;
+    height: 21px;
+  }
+}

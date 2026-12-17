@@ -4,12 +4,28 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "start": "npm run build && electron ."
+    "build": "node scripts/assets.mjs && tsc -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "dev": "npm start",
+    "test": "npm run build && node --test tests/core.test.cjs",
+    "smoke": "npm run build && node tests/run-smoke.cjs",
+    "dist:win": "npm run build && node scripts/windows.mjs",
+    "format": "prettier --write src ui scripts tests",
+    "installer:win": "npm run dist:win && node scripts/installer.mjs"
   },
   "devDependencies": {
-    "electron": "^42.0.0",
-    "typescript": "^5.9.3",
-    "@types/node": "^22.0.0"
+    "@electron/packager": "20.3.1",
+    "@iconify-json/logos": "1.2.21",
+    "@types/node": "24.19.5",
+    "electron": "45.8.1",
+    "lucide-static": "1.94.0",
+    "png-to-ico": "3.0.2",
+    "prettier": "3.10.3",
+    "sharp": "0.35.6",
+    "typescript": "7.0.2"
+  },
+  "productName": "HLS Browser",
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

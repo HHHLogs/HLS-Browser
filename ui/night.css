@@ -1,0 +1,272 @@
+#night {
+  width: 40px;
+  height: 36px;
+  padding: 6px;
+  margin: 0 10px 0 5px;
+  flex: none;
+  position: relative;
+  color: var(--blue);
+  border: 1px solid transparent;
+}
+#night svg {
+  fill: currentColor;
+  stroke: none;
+  filter: drop-shadow(0 0 4px currentColor);
+}
+#night:hover,
+#night[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--active);
+  box-shadow: var(--shine);
+  border-color: var(--line);
+}
+#night:after {
+  content: attr(aria-label);
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  font-size: 13px;
+  white-space: nowrap;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 6px 10px;
+  border: var(--hairline);
+  border-radius: var(--small);
+  box-shadow: var(--soft);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+#night:is(:hover, :focus-visible):after {
+  opacity: 1;
+  transition: opacity 0.14s 0.5s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #night svg {
+    transition:
+      transform 0.16s,
+      filter 0.2s;
+  }
+  #night:hover svg {
+    transform: scale(1.09);
+    filter: drop-shadow(0 0 6px currentColor);
+  }
+  #night:active svg {
+    transform: scale(0.85) rotate(-10deg);
+  }
+}
+.row input[type="time"] {
+  padding: 6px 12px;
+  background: var(--field);
+  color: var(--ink);
+  border: var(--hairline);
+  border-radius: var(--small);
+}
+.row input[type="time"]:focus-visible {
+  outline: 2px solid var(--blue);
+}
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --ink: #f1f1f1;
+  --muted: #ababab;
+  --blue: #dedede;
+  --cyan: #eee;
+  --base: #050505;
+  --panel: #171717;
+  --field: #232323;
+  --glass: #181818c9;
+  --line: #ffffff24;
+  --hover: #ffffff12;
+  --active: #ffffff16;
+  --frame: linear-gradient(#161616, #101010 112px, #090909 340px);
+  --tint: linear-gradient(140deg, #ffffff0a, #ffffff03);
+  --selected: linear-gradient(#323232, #222);
+  --shine: inset 0 1px 0 #ffffff26, 0 0 16px #ffffff0d;
+  --soft: 0 7px 20px #0006, inset 0 1px 1px #ffffff09;
+  --glow: 0 0 8px #ffffff66;
+  scrollbar-color: #484848 transparent;
+  accent-color: var(--cyan);
+  & ::selection {
+    background: #666;
+    color: white;
+  }
+  & .landing main {
+    background: var(--base);
+  }
+  & nav {
+    background: #151515;
+  }
+  & .tab {
+    background: #1b1b1b;
+  }
+  & .tab.active {
+    background: var(--selected);
+    border-color: #494949 #353535 transparent;
+    box-shadow: var(--shine);
+  }
+  & #address,
+  & .engine {
+    background: #202020;
+    border-color: var(--line);
+  }
+  & #address:focus-within,
+  & .engine:focus-within {
+    border-color: #777;
+  }
+  & #scheme.warn {
+    color: var(--ink);
+  }
+  & .logo img,
+  & .site,
+  & #provider {
+    filter: grayscale(1);
+  }
+  & #provider[data-engine="Google"] {
+    background: none;
+    color: var(--ink);
+  }
+  & .start h1 {
+    filter: grayscale(1) contrast(1.27);
+    mix-blend-mode: screen;
+  }
+  & .search,
+  & .tile > button:first-child,
+  & footer button,
+  & .ram {
+    background: var(--glass);
+    border-color: var(--line);
+    box-shadow: var(--soft);
+  }
+  & .search {
+    background: linear-gradient(120deg, #202020, #151515);
+    border-color: #363636;
+  }
+  & .search:focus-within,
+  & .tile > button:first-child:hover,
+  & footer button:hover {
+    border-color: #888;
+    box-shadow: var(--shine);
+  }
+  & .search button {
+    color: var(--ink);
+  }
+  & footer button:after {
+    background: #444;
+  }
+  & footer button[aria-pressed="true"]:after {
+    background: white;
+    box-shadow: var(--glow);
+  }
+  & progress::-webkit-progress-bar {
+    background: #383838;
+  }
+  & #island {
+    --ice: white;
+    --edge: #ffffff66;
+    --body-glass: #191919b8;
+  }
+  & #island.simple .island-glass {
+    --body-glass: #181818f2;
+  }
+  & .island-glass {
+    background:
+      linear-gradient(115deg, #ffffff07, transparent 48%), var(--body-glass);
+    backdrop-filter: blur(14px) grayscale(1);
+  }
+  & #island .island-surface {
+    filter: grayscale(1) drop-shadow(0 3px 8px #000a);
+  }
+  & #rim stop {
+    stop-color: #ddd;
+  }
+  & #lens stop {
+    stop-color: #aaa;
+  }
+  & #rail button {
+    color: #bdbdbd;
+  }
+  & #rail button:hover,
+  & #rail .chosen {
+    background: var(--active);
+    color: white;
+    box-shadow: var(--shine);
+  }
+  & #popup,
+  & dialog:not(#welcome),
+  & output {
+    background: var(--panel);
+    color: var(--ink);
+  }
+  & dialog::backdrop {
+    background: #000a;
+  }
+  & [data-action="quit"]:hover:not(:disabled) {
+    background: #454545;
+  }
+  & .row + .row {
+    border-color: var(--line);
+  }
+}
+#night-fx {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 99;
+  pointer-events: none;
+  view-transition-name: sky;
+}
+/* Only the shell participates. The Chromium tab is a separate native view. */
+:root[data-transition]::view-transition {
+  pointer-events: none;
+}
+:root[data-transition]::view-transition-group(*) {
+  animation: none;
+}
+:root[data-transition]::view-transition-image-pair(*) {
+  isolation: auto;
+}
+:root[data-transition]::view-transition-old(*),
+:root[data-transition]::view-transition-new(*) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+:root[data-transition]::view-transition-old(sky) {
+  display: none;
+}
+:root[data-transition]::view-transition-group(sky) {
+  z-index: 5;
+}
+:root[data-transition]::view-transition-new(root) {
+  clip-path: var(--reveal);
+}
+:root[data-transition="entering"]::view-transition-old(root),
+:root[data-transition="exiting"]::view-transition-new(root) {
+  filter: var(--haze);
+}
+/* Keep the native live view alive until the last frame of our timeline. */
+:root[data-transition]::view-transition-group(root) {
+  animation: night-live 7s linear;
+}
+@keyframes night-live {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+  }
+}
+[data-theme="night"] #popup {
+  max-height: calc(100vh - 16px);
+  max-width: min(440px, 80vw);
+  overflow: auto;
+}
+[data-theme="night"] #popup button {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-theme="night"] #popup button small {
+  float: right;
+  margin-left: 28px;
+}

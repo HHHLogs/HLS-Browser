@@ -1,0 +1,152 @@
+import { nightDefaults, readNightSetting } from "./night";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { engines, web } from "./navigation";
+import type { Link } from "./library";
+import type { Transfer } from "./downloads";
+export type Language = "ru" | "en";
+export function systemLanguage(locale: string): Language {
+  return /^ru(?:[-_]|$)/i.test(locale) ? "ru" : "en";
+}
+
+const english: Record<string, string> = require("../ui/en.json");
+export const defaults = {
+  ...nightDefaults,
+  language: "ru" as Language,
+  theme: "dark" as "dark" | "light",
+  saveHistory: true,
+  engine: "Google" as keyof typeof engines,
+  restore: true,
+  home: true,
+  zoom: 100,
+  ask: true,
+  directory: "",
+  compact: false,
+  collapsed: false,
+  adblock: true,
+  turbo: false,
+};
+export type Settings = typeof defaults;
+export function change(settings: Settings, key: string, value: unknown) {
+  readNightSetting(settings, key, value);
+  if (key === "language" && (value === "ru" || value === "en"))
+    settings.language = value;
+  if (key === "theme" && (value === "dark" || value === "light"))
+    settings.theme = value;
+  if (
+    key === "engine" &&
+    typeof value === "string" &&
+    Object.hasOwn(engines, value)
+  )
+    settings.engine = value as Settings["engine"];
+  if (
+    key === "zoom" &&
+    typeof value === "number" &&
+    [75, 90, 100, 110, 125, 150].includes(value)
+  )
+    settings.zoom = value;
+  if (
+    typeof value === "boolean" &&
+    (key === "saveHistory" ||
+      key === "home" ||
+      key === "restore" ||
+      key === "ask" ||
+      key === "compact" ||
+      key === "collapsed" ||
+      key === "adblock" ||
+      key === "turbo")
+  )
+    settings[key] = value;
+}
+export class Profile {
+  settings = { ...defaults };
+  welcomeStep: number | null = 0;
+  translate(text: string) {
+    return this.settings.language === "en" && Object.hasOwn(english, text)
+      ? english[text]
+      : text;
+  }
+  history: Link[] = [];
+  bookmarks: Link[] = [];
+  shortcuts: Link[] = [
+    { title: "YouTube", url: "https://www.youtube.com/" },
+    { title: "Telegram", url: "https://web.telegram.org/" },
+    { title: "Roblox", url: "https://www.roblox.com/" },
+    { title: "Шахматы", url: "https://www.chess.com/" },
+  ];
+  transfers: Transfer[] = [];
+  grants: Record<string, string[]> = {};
+  windows: { urls: string[]; index: number }[] = [];
+  private pending = Promise.resolve();
+  private timer?: NodeJS.Timeout;
+  constructor(private file?: string) {}
+  async load() {
+    if (!this.file) return;
+    try {
+      const data = JSON.parse(await readFile(this.file, "utf8"));
+      // A profile created before Welcome belongs to a returning user.
+      this.welcomeStep =
+        Number.isInteger(data.welcomeStep) &&
+        data.welcomeStep >= 0 &&
+        data.welcomeStep <= 6
+          ? data.welcomeStep
+          : null;
+      for (const [k, v] of Object.entries(data.settings))
+        change(this.settings, k, v);
+      if (typeof data.settings.directory === "string")
+        this.settings.directory = data.settings.directory;
+      for (const k of ["history", "bookmarks", "shortcuts"] as const)
+        this[k] = data[k].filter((l: Link) => web(l.url));
+      this.windows = data.windows;
+      this.grants = data.grants;
+      this.transfers = data.transfers.map((t: Transfer) => ({
+        ...t,
+        status: ["progressing", "paused"].includes(t.status)
+          ? "interrupted"
+          : t.status,
+      }));
+    } catch (e: any) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  schedule() {
+    if (this.file && !this.timer)
+      this.timer = setTimeout(() => {
+        this.flush();
+      }, 600);
+  }
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const file = this.file;
+    if (file) {
+      const {
+        settings,
+        history,
+        bookmarks,
+        shortcuts,
+        grants,
+        transfers,
+        windows,
+      } = this;
+      const data = JSON.stringify({
+        welcomeStep: this.welcomeStep,
+        settings,
+        history,
+        bookmarks,
+        shortcuts,
+        grants,
+        transfers,
+        windows,
+      });
+      const writing = this.pending.then(async () => {
+        await writeFile(file + ".tmp", data, { mode: 0o600 });
+        await rename(file + ".tmp", file);
+      });
+      this.pending = writing.catch((e) => {
+        console.error("Profile save failed", e);
+      });
+      return writing;
+    }
+    return this.pending;
+  }
+}

@@ -1,0 +1,77 @@
+import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
+
+import sharp from "sharp";
+import pngToIco from "png-to-ico";
+const output = "ui/generated";
+await mkdir(output, { recursive: true });
+const names =
+  "house arrow-left arrow-right rotate-cw search ellipsis-vertical chevron-down chevron-right chevron-left layout-grid panels-top-left clock bookmark download puzzle settings cpu shield-check zap gamepad-2 plus x minus square copy globe check arrow-up-right".split(
+    " ",
+  );
+const symbols = await Promise.all(
+  names.map(async (name) => {
+    const svg = await readFile(
+      "node_modules/lucide-static/icons/" + name + ".svg",
+      "utf8",
+    );
+    return (
+      '<symbol id="' +
+      name +
+      '" viewBox="0 0 24 24">' +
+      svg.slice(
+        svg.indexOf(">", svg.indexOf("<svg")) + 1,
+        svg.indexOf("</svg>"),
+      ) +
+      "</symbol>"
+    );
+  }),
+);
+await writeFile(
+  output + "/icons.svg",
+  '<svg xmlns="http://www.w3.org/2000/svg">' + symbols.join("") + "</svg>",
+);
+await copyFile(
+  "node_modules/lucide-static/LICENSE",
+  output + "/lucide-license.txt",
+);
+// Only remove transparent padding. All output sizes use the same square canvas.
+const image = sharp("assets/file_00000000da8c81f9a1852b1aeb688aaf.png").extract(
+  { left: 155, top: 158, width: 920, height: 920 },
+);
+// The wordmark is the only non-interactive crop from the reference.
+await sharp("assets/file_00000000170881f992f110f8a772cd3d.webp")
+  .extract({ left: 515, top: 226, width: 530, height: 198 })
+  .png()
+  .toFile(output + "/wordmark.png");
+const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+const images = await Promise.all(
+  sizes.map((size) =>
+    image
+      .clone()
+      .resize(size, size, { fit: "contain", background: "#0000" })
+      .png()
+      .toBuffer(),
+  ),
+);
+await writeFile(output + "/app.ico", await pngToIco(images));
+await writeFile(output + "/app.png", images.at(-1));
+
+// Local brand artwork from SVG Logos (CC0). No requests to providers during setup.
+const logos = JSON.parse(
+  await readFile("node_modules/@iconify-json/logos/icons.json", "utf8"),
+);
+for (const name of ["bing", "google-icon", "duckduckgo", "yandex-ru"]) {
+  const brand = logos.icons[name];
+  const box =
+    name === "yandex-ru"
+      ? "0 0 86 178"
+      : `0 0 ${brand.width ?? logos.width} ${brand.height ?? logos.height}`;
+  const body =
+    name === "yandex-ru" ? brand.body.split("/>")[0] + "/>" : brand.body;
+  await writeFile(
+    output + "/" + name + ".svg",
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}">${body}</svg>`,
+  );
+}
+const dictionary = await readFile("ui/en.json", "utf8");
+await writeFile(output + "/locale.js", "const english=" + dictionary + ";");

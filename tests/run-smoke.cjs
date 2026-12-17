@@ -1,0 +1,27 @@
+const { spawnSync } = require("node:child_process");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const path = require("node:path");
+function run(script, phases) {
+  const root = mkdtempSync(path.join(tmpdir(), "hls-test-"));
+  try {
+    for (const phase of phases) {
+      const child = spawnSync(require("electron"), [script, root, phase], {
+        stdio: "inherit",
+        timeout: 50000,
+      });
+      if (child.error) throw child.error;
+      if (child.status !== 0) throw Error("Smoke failed: " + phase);
+    }
+  } finally {
+    rmSync(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 4,
+      retryDelay: 200,
+    });
+  }
+}
+run("tests/night.cjs", ["night", "nightRestart"]);
+run("tests/welcome.cjs", ["partial", "resume", "done"]);
+run("tests/smoke.cjs", ["browse", "restart"]);
