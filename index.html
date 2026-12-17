@@ -60,7 +60,7 @@
     <img src="app.png" width="92" alt="" />
     <h1>HLS Browser</h1>
     <p>
-      0.1.0 Alpha · Windows x64 · 155 МБ<br />Home Studio · Turbo Mode · Night
+      0.1.0 Alpha · Windows x64 · 156 МиБ<br />Home Studio · Turbo Mode · Night
       Mode
     </p>
     <button style="border: 0; cursor: pointer; font-size: 16px">
@@ -71,9 +71,9 @@
       >Установщик без цифровой подписи. Установка в Windows пока не
       проверена.</small
     ><small
-      ><a href="SHA256.txt?v=a12587d240f4">SHA-256</a> ·
+      ><a href="SHA256.txt?v=ad4b9b659b8f">SHA-256</a> ·
       <a
-        href="https://github.com/HHHLogs/HLS-Browser/tree/6851fc331be2bef13ac6dfb7da3d6f0192ba156c"
+        href="https://github.com/HHHLogs/HLS-Browser/tree/7b17b735d4aef6e989e5d27cd9b500d0a8d01629"
         >Исходный код</a
       ></small
     >
@@ -89,7 +89,7 @@
         const files = [];
         for (let i = 0; i < 5; i++) {
           info.textContent = "Загрузка · " + (i + 1) + " из 5";
-          const response = await fetch("studio-a12587d240f4.part0" + i);
+          const response = await fetch("build-ad4b9b659b8f.part0" + i);
           if (!response.ok) throw Error();
           files.push(await response.blob());
         }
@@ -103,11 +103,11 @@
         ).join("");
         if (
           hash !==
-          "a12587d240f493df9d5264ea3dcaf0c4189b4d67713e1235014e1037719a8bee"
+          "ad4b9b659b8fde9d5d131a4751083c5dbb852b160a3e0cbff69cd2e28ed9ca96"
         )
           throw Error();
         const a = document.createElement("a");
-        a.download = "HLS-Studio-Setup-x64.exe";
+        a.download = "HLS-Browser-Setup-x64.exe";
         objectUrl = URL.createObjectURL(blob);
         a.href = objectUrl;
         a.textContent = "Сохранить проверенный файл";

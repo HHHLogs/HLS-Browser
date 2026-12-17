@@ -1,1 +1,1 @@
-a12587d240f493df9d5264ea3dcaf0c4189b4d67713e1235014e1037719a8bee  HLS-Studio-Setup-x64.exe
+ad4b9b659b8fde9d5d131a4751083c5dbb852b160a3e0cbff69cd2e28ed9ca96  HLS-Browser-Setup-x64.exe
