@@ -11,7 +11,7 @@ function nightModeSettings(group, settings, send, section) {
         const other = key === "nightStart" ? "nightEnd" : "nightStart";
         if (
           !input.value ||
-          input.value === document.getElementById("setting-" + other).value
+          input.value === section.querySelector("#setting-" + other).value
         ) {
           input.setCustomValidity(
             tr("Укажите разное время включения и выключения."),
@@ -75,9 +75,11 @@ function softBackdrop(theme, width) {
   if (!document.body.classList.contains("landing")) return null;
   const main = document.querySelector("main").getBoundingClientRect();
   const image = new Image();
-  const wallpaper = getComputedStyle(document.documentElement).getPropertyValue(
-    "--landscape-" + theme,
-  );
+  const wallpaper =
+    document.documentElement.style.getPropertyValue("--custom-wallpaper") ||
+    getComputedStyle(document.documentElement).getPropertyValue(
+      "--landscape-" + theme,
+    );
   image.src = wallpaper.trim().slice(4, -1).replaceAll('"', "");
   const surface = new OffscreenCanvas(
     Math.ceil(width / 5),
@@ -112,7 +114,7 @@ class ThemeTransitionController {
     window.addEventListener("click", (e) => {
       if (!this.flight || e.target !== this.root || e.button !== 0) return;
       for (const control of document.querySelectorAll(
-        "header #night, header .window",
+        "header #night, header .window, #turbo",
       )) {
         const r = control.getBoundingClientRect();
         if (
@@ -141,7 +143,7 @@ class ThemeTransitionController {
       welcome ||
       this.welcome ||
       !s.nightAnimations ||
-      this.reduce.matches ||
+      effects.instant ||
       document.hidden ||
       !document.startViewTransition;
     const baseChanged = this.baseTheme !== s.theme;
@@ -205,11 +207,11 @@ class ThemeTransitionController {
     const origin = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     // External pages occupy a native child view. Keep the flight on the visible shell.
     const external = this.external;
-    const center = { x: width / 2, y: external ? 62 : height / 2 };
+    const center = { x: width / 2, y: external ? 48 : height / 2 };
     const moon = new MoonAnimation(
       origin,
       center,
-      external ? 29 : Math.min(82, height * 0.094),
+      external ? 24 : Math.min(82, height * 0.094),
     );
     const stars = new StarParticleSystem(simple);
     const waves = new WaveTransition(center, width, height, simple);

@@ -1,7 +1,8 @@
+import { defaultHome, changeHome } from "./home";
 import { nightDefaults, readNightSetting } from "./night";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { engines, web } from "./navigation";
-import type { Link } from "./library";
+import { pageTitle, type Link } from "./library";
 import type { Transfer } from "./downloads";
 export type Language = "ru" | "en";
 export function systemLanguage(locale: string): Language {
@@ -23,7 +24,10 @@ export const defaults = {
   compact: false,
   collapsed: false,
   adblock: true,
-  turbo: false,
+  turbo: false, // legacy preconnect preference used by Welcome
+  turboMode: false,
+  ambient: true,
+  trail: true,
 };
 export type Settings = typeof defaults;
 export function change(settings: Settings, key: string, value: unknown) {
@@ -53,6 +57,9 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "compact" ||
       key === "collapsed" ||
       key === "adblock" ||
+      key === "turboMode" ||
+      key === "ambient" ||
+      key === "trail" ||
       key === "turbo")
   )
     settings[key] = value;
@@ -65,7 +72,9 @@ export class Profile {
       ? english[text]
       : text;
   }
+  studio = defaultHome();
   history: Link[] = [];
+  icons: Record<string, string> = {};
   bookmarks: Link[] = [];
   shortcuts: Link[] = [
     { title: "YouTube", url: "https://www.youtube.com/" },
@@ -96,6 +105,11 @@ export class Profile {
         this.settings.directory = data.settings.directory;
       for (const k of ["history", "bookmarks", "shortcuts"] as const)
         this[k] = data[k].filter((l: Link) => web(l.url));
+      for (const link of this.history)
+        link.title = pageTitle(link.url, link.title);
+      for (const [key, value] of Object.entries(data.studio || {}))
+        changeHome(this.studio, key, value);
+      this.icons = data.icons || {};
       this.windows = data.windows;
       this.grants = data.grants;
       this.transfers = data.transfers.map((t: Transfer) => ({
@@ -130,6 +144,8 @@ export class Profile {
       } = this;
       const data = JSON.stringify({
         welcomeStep: this.welcomeStep,
+        icons: this.icons,
+        studio: this.studio,
         settings,
         history,
         bookmarks,

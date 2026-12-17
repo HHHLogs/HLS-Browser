@@ -20,27 +20,6 @@
   box-shadow: var(--shine);
   border-color: var(--line);
 }
-#night:after {
-  content: attr(aria-label);
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  font-size: 13px;
-  white-space: nowrap;
-  background: var(--panel);
-  color: var(--ink);
-  padding: 6px 10px;
-  border: var(--hairline);
-  border-radius: var(--small);
-  box-shadow: var(--soft);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 5;
-}
-#night:is(:hover, :focus-visible):after {
-  opacity: 1;
-  transition: opacity 0.14s 0.5s;
-}
 @media (prefers-reduced-motion: no-preference) {
   #night svg {
     transition:

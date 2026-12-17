@@ -1,4 +1,5 @@
-import { app, dialog } from "electron";
+import path from "node:path";
+import { app, BrowserWindow } from "electron";
 import { launch, openExternalLink } from "./windows";
 import { web } from "./navigation";
 
@@ -20,7 +21,26 @@ else {
     .whenReady()
     .then(launch)
     .catch((error) => {
-      dialog.showErrorBox("HLS Browser", String(error));
-      app.quit();
+      console.error("HLS Browser startup failed", error);
+      // No shell exists yet when loading the local profile fails.
+      const failure = new BrowserWindow({
+        width: 470,
+        height: 300,
+        resizable: false,
+        autoHideMenuBar: true,
+        backgroundColor: "#040b15",
+        icon: path.join(__dirname, "../ui/generated/app.png"),
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      failure.on("closed", () => app.quit());
+      void failure
+        .loadFile(path.join(__dirname, "../ui/failure.html"), {
+          hash: app.getLocale().startsWith("ru") ? "ru" : "en",
+        })
+        .catch(() => app.quit());
     });
 }

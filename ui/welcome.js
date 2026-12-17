@@ -11,7 +11,7 @@ function createWelcome(send) {
     Bing: "bing",
     DuckDuckGo: "duckduckgo",
   };
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
   let step = null,
     language,
     settings,
@@ -212,7 +212,7 @@ function createWelcome(send) {
   async function leave() {
     leaving = true;
     dialog.classList.add("leaving");
-    if (!reduced.matches)
+    if (!effects.instant)
       await Promise.allSettled(
         dialog.getAnimations({ subtree: true }).map((a) => a.finished),
       );
@@ -221,7 +221,7 @@ function createWelcome(send) {
     dialog.classList.remove("leaving");
     leaving = false;
     busy = false;
-    if (!reduced.matches) {
+    if (!effects.instant) {
       for (const node of document.querySelectorAll(
         "body > header, body > nav,#island,.start .search,.start .links",
       )) {
@@ -280,7 +280,7 @@ function createWelcome(send) {
           ? panel.querySelector('[data-value="' + focused + '"]')
           : panel.querySelector("h1");
       focus?.focus({ preventScroll: true });
-      if (changed && !reduced.matches && !isHero)
+      if (changed && !effects.instant && !isHero)
         panel.animate(
           [
             { opacity: 0, transform: "translateY(10px) scale(.99)" },

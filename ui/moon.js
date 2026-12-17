@@ -129,10 +129,10 @@ class StarParticleSystem {
     const rand = randomSource(372);
     this.stars = Array.from({ length: simple ? 32 : 115 }, (_, i) => ({
       birth: 0.06 + rand() * 0.39,
-      life: 0.09 + rand() * 0.17,
+      life: 0.13 + rand() * 0.19,
       x: rand(),
       y: rand(),
-      size: i % 6 === 0 ? 2 + rand() * 3 : 0.55 + rand() * 1.1,
+      size: i % 6 === 0 ? 2.5 + rand() * 3 : 0.55 + rand() * 1.1,
       phase: rand() * tau,
     }));
   }
@@ -158,7 +158,7 @@ class StarParticleSystem {
       const age = ((t - s.birth) * (entering ? 1 : -1)) / s.life;
       if (age > 0 && age < 1) {
         const p = moon.position(s.birth);
-        const scatter = 14 + age * 95;
+        const scatter = 9 + age * 64;
         sparkle(
           p.x + (s.x - 0.5) * scatter,
           p.y + (s.y - 0.5) * scatter + age * 26,

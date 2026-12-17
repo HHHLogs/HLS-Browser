@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>HLS Browser</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="shell.css" />
+  </head>
+  <body>
+    <dialog id="confirm" aria-labelledby="message">
+      <h2 id="message">
+        Не удалось запустить HLS Browser. Проверьте доступ к профилю и повторите
+        попытку.
+      </h2>
+      <div class="tools"><button class="primary" autofocus>OK</button></div>
+    </dialog>
+    <script src="failure.js"></script>
+  </body>
+</html>

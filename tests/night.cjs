@@ -89,7 +89,7 @@ async function test() {
   );
   assert.equal(
     await ui(
-      'getComputedStyle(document.querySelector("main")).backgroundImage',
+      'getComputedStyle(document.querySelector(".start"),"::before").backgroundImage',
     ),
     "none",
   );
@@ -187,7 +187,7 @@ async function test() {
   await idle("light");
   assert(
     await ui(
-      'getComputedStyle(document.querySelector("main")).backgroundImage.includes("morning.png")',
+      'getComputedStyle(document.querySelector(".start"),"::before").backgroundImage.includes("morning.png")',
     ),
   );
   const server = createServer((req, res) =>

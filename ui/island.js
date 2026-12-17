@@ -7,7 +7,7 @@ function createIsland(send) {
   const toggle = root.querySelector("#collapse");
   const logo = document.querySelector(".logo");
   const chevron = toggle.querySelector("span");
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
   const smallDevice =
     navigator.hardwareConcurrency <= 2 || navigator.deviceMemory <= 2;
   const duration = 600;
@@ -29,15 +29,15 @@ function createIsland(send) {
     const neck = Math.sin(Math.PI * smooth(0.16, 0.64, p));
     const settle = smooth(0.7, 1, p);
     const spring = Math.sin(2 * Math.PI * settle) * (1 - settle) ** 1.5;
-    const radius = 24 + 5 * join + 3 * inflate;
-    const cap = 18 + 5 * join + 2 * inflate;
-    const shoulder = 28;
+    const radius = 20 + 4 * join + 2 * inflate;
+    const cap = 16 + 4 * join + 2 * inflate;
+    const shoulder = 23;
     const bottom =
       shoulder + cap + (height - 9 - shoulder - cap) * stretch + 12 * spring;
     const tip = cap + 6 * join + 3 * neck;
     const bulb = bottom - tip;
     const waist = shoulder + (bulb - shoulder) * 0.37;
-    const narrow = radius - 17 * neck;
+    const narrow = radius - 14 * neck;
     const foot = radius - 3 * neck - 2 * spring;
     // Mirrored cubic curves share tangents at the neck and both poles.
     const c = center;
@@ -106,6 +106,11 @@ function createIsland(send) {
     const visible = Array.from(rail.querySelectorAll("button:not([hidden])"));
     const changed = visible.length !== buttons.length;
     buttons = visible;
+    if (changed)
+      root.style.setProperty(
+        "--island-height",
+        64 + buttons.length * 43 + "px",
+      );
     if (next === target) {
       if (changed) draw();
       return;
@@ -115,18 +120,18 @@ function createIsland(send) {
     for (const control of [toggle, logo])
       control.setAttribute("aria-expanded", String(expanded));
     if (!expanded && rail.contains(document.activeElement)) toggle.focus();
-    if (progress === undefined || reduced.matches || document.hidden)
+    if (progress === undefined || effects.instant || document.hidden)
       return finish();
     lastTime = performance.now();
     draw();
     if (frame === undefined) frame = requestAnimationFrame(tick);
   }
   function preferences() {
-    root.classList.toggle("simple", smallDevice || reduced.matches);
-    if (reduced.matches && target !== undefined) finish();
+    root.classList.toggle("simple", smallDevice || effects.instant);
+    if (effects.instant && target !== undefined) finish();
   }
   preferences();
-  reduced.addEventListener("change", preferences);
+  effects.addEventListener("change", preferences);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && frame !== undefined) finish();
   });

@@ -191,3 +191,29 @@ test("automatic switching, manual override until boundary and restart", () => {
     night.stop();
   }
 });
+test("history title falls back to a clean host", () => {
+  const { pageTitle } = require("../dist/library");
+  const url = "https://www.example.org/folder?test=%20";
+  for (const title of ["", url, encodeURIComponent(url)])
+    assert.equal(pageTitle(url, title), "example.org");
+  assert.equal(pageTitle(url, "Article name"), "Article name");
+});
+test("Home Studio validates persisted layout, links, sizes and tasks", () => {
+  const { changeHome, defaultHome } = require("../dist/home");
+  const layout = defaultHome();
+  changeHome(layout, "layout", ["notes", "clock", "clock", "unsupported"]);
+  changeHome(layout, "pins", ["file:///invalid", "https://example.com/"]);
+  changeHome(layout, "opacity", 101);
+  changeHome(layout, "tasks", [
+    null,
+    { label: "" },
+    { label: "task", done: "yes" },
+  ]);
+  changeHome(layout, "wallpaper", "file:///invalid");
+  assert.deepEqual(layout.layout, ["notes", "clock"]);
+  assert.deepEqual(layout.pins, ["https://example.com/"]);
+  assert.equal(layout.wallpaper, "auto");
+  assert.equal(layout.opacity, 100);
+  assert.deepEqual(layout.tasks, [{ label: "task", done: false }]);
+  assert.deepEqual(defaultHome().layout, ["logo", "search", "links"]);
+});

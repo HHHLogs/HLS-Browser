@@ -1,4 +1,4 @@
-const { app, BrowserWindow, webContents, dialog } = require("electron");
+const { app, BrowserWindow, webContents } = require("electron");
 const { readFileSync, readdirSync } = require("node:fs");
 
 const path = require("node:path");
@@ -16,7 +16,15 @@ app.getPreferredSystemLanguages = () => [
 ];
 require("../dist/main");
 const server = createServer((req, res) => {
-  if (req.url === "/file") {
+  if (req.url === "/icon.png") {
+    res.setHeader("Content-Type", "image/png");
+    res.end(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2gAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    );
+  } else if (req.url === "/file") {
     res.setHeader("Content-Disposition", 'attachment; filename="sample.txt"');
     res.end("HLS test file");
   } else {
@@ -24,7 +32,7 @@ const server = createServer((req, res) => {
     res.end(
       "<title>Test " +
         req.url +
-        '</title><h1>HLS marker</h1><a href="/two">Next</a><a id="file" href="/file">Download</a>',
+        '</title><link rel="icon" href="/icon.png"><h1>HLS marker</h1><a href="/two">Next</a><a id="file" href="/file">Download</a>',
     );
   }
 });
@@ -177,7 +185,9 @@ async function test() {
   await cmd("shortcut", base, "Local");
   await until(
     () =>
-      ui('document.querySelector(".tile button").title.startsWith("Local")'),
+      ui(
+        'document.querySelector(".tile button").dataset.tip.startsWith("Local")',
+      ),
     "shortcut",
   );
   await ui('document.querySelector(".tile button").click()');
@@ -193,8 +203,48 @@ async function test() {
     .find((w) => w.getURL() === base + "/");
   assert(guest);
   await guest.executeJavaScript("window.islandMarker = 'still loaded'");
-  assert.equal(win.contentView.children[0].getBounds().y, 112);
-  assert.equal(win.contentView.children[0].getBounds().x, 78);
+  const originalCount = await ui("state.tabs.length");
+  for (const action of [
+    "history",
+    "bookmarks",
+    "downloads",
+    "menu",
+    "settings",
+    "settings",
+  ]) {
+    const open = await ui("drawer.key!==" + JSON.stringify(action));
+    await ui(
+      'document.querySelector("#rail [data-action=' + action + ']").click()',
+    );
+
+    await until(
+      () =>
+        ui(
+          "drawer.key===" +
+            JSON.stringify(
+              open ? (action === "menu" ? "extensions" : action) : "",
+            ),
+        ),
+      "panel " + action,
+    );
+    if (action === "history") {
+      await until(
+        () =>
+          ui(
+            '!!document.querySelector("#drawer .visit img.site") && document.querySelector("#drawer .visit").textContent.includes("Test /")',
+          ),
+        "page title and same-origin favicon",
+      );
+      assert(win.contentView.children[0].getBounds().x > 300);
+    }
+    assert.equal(await ui("state.tabs.length"), originalCount);
+  }
+  await until(
+    () => win.contentView.children[0].getBounds().x === 64,
+    "drawer released space",
+  );
+  assert.equal(win.contentView.children[0].getBounds().y, 92);
+  assert.equal(win.contentView.children[0].getBounds().x, 64);
   await ui('document.querySelector("#collapse").click()');
   await until(
     () => win.contentView.children[0].getBounds().x === 0,
@@ -202,7 +252,7 @@ async function test() {
   );
   await ui('document.querySelector(".logo").click()');
   await until(
-    () => win.contentView.children[0].getBounds().x === 78,
+    () => win.contentView.children[0].getBounds().x === 64,
     "expanded rail",
   );
   await until(() => islandAt("open"), "island open over live page");
@@ -272,23 +322,27 @@ async function test() {
   assert.equal((await other.session.cookies.get({ url: base })).length, 0);
   assert.equal((await guest.session.cookies.get({ url: base })).length, 1);
   priv.close();
-  const originalConfirm = dialog.showMessageBox;
-  dialog.showMessageBox = async () => ({ response: 1 });
-  try {
-    await cmd("clear", "cookies");
-    await until(
-      async () => !(await guest.session.cookies.get({ url: base })).length,
-      "clear cookies",
-    );
-    await ui('document.querySelector("output").hidden=true');
-    await cmd("clear", "cache");
-    await until(
-      () => ui('!document.querySelector("output").hidden'),
-      "clear cache returned",
-    );
-  } finally {
-    dialog.showMessageBox = originalConfirm;
-  }
+  await cmd("clear", "cookies");
+  await until(
+    () => ui('!!document.querySelector("#confirm[open]")'),
+    "custom confirmation",
+  );
+  await ui('document.querySelector("#confirm .primary").click()');
+  await until(
+    async () => !(await guest.session.cookies.get({ url: base })).length,
+    "clear cookies",
+  );
+  await ui('document.querySelector("output").hidden=true');
+  await cmd("clear", "cache");
+  await until(
+    () => ui('!!document.querySelector("#confirm[open]")'),
+    "custom confirmation",
+  );
+  await ui('document.querySelector("#confirm .primary").click()');
+  await until(
+    () => ui('!document.querySelector("output").hidden'),
+    "clear cache returned",
+  );
   await cmd("setting", "ask", false);
   await guest.executeJavaScript('document.querySelector("#file").click()');
   await until(

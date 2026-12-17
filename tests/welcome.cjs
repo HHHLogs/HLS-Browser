@@ -112,13 +112,13 @@ async function test() {
     await choose("dark");
     assert(
       await ui(
-        'getComputedStyle(document.querySelector("main")).backgroundImage.includes("landscape.png")',
+        'getComputedStyle(document.querySelector(".start"),"::before").backgroundImage.includes("landscape.png")',
       ),
     );
     await choose("light");
     assert(
       await ui(
-        'getComputedStyle(document.querySelector("main")).backgroundImage.includes("morning.png")',
+        'getComputedStyle(document.querySelector(".start"),"::before").backgroundImage.includes("morning.png")',
       ),
     );
     win.setSize(740, 490);

@@ -1,3 +1,4 @@
+import { defaultHome, changeHome } from "./home";
 import {
   app,
   BrowserWindow,
@@ -123,6 +124,45 @@ export class Browser {
     },
   });
   tabs: Tabs;
+  private panel = "";
+  private resumePage = false;
+  private panelData() {
+    const p = this.ctx.profile;
+    const key = this.panel;
+    const items =
+      key === "settings"
+        ? p.grants
+        : key === "downloads"
+          ? p.transfers
+          : key === "bookmarks" || key === "history"
+            ? p[key]
+            : key === "extensions"
+              ? this.ctx.session.extensions
+                  .getAllExtensions()
+                  .map((e) => e.name)
+              : [];
+    this.send("panelData", { key, items, icons: p.icons });
+  }
+  private confirmedClose = false;
+  private pendingDialog?: (accepted: boolean) => void;
+  private ask(message: string, confirm = "Удалить") {
+    if (this.pendingDialog) return Promise.resolve(false);
+    this.tabs.covered = true;
+    this.tabs.layout();
+    this.win.webContents.focus();
+    return new Promise<boolean>((resolve) => {
+      this.pendingDialog = (value) => {
+        this.pendingDialog = undefined;
+        this.tabs.covered = false;
+        this.tabs.layout();
+        resolve(value);
+      };
+      this.send("dialog", {
+        message: this.tr(message),
+        confirm: this.tr(confirm),
+      });
+    });
+  }
   private get tr() {
     return (text: string) => this.ctx.profile.translate(text);
   }
@@ -150,7 +190,10 @@ export class Browser {
     }
     if (!windows.has(this)) return;
     if (step === null) {
-      this.tabs.home();
+      if (this.resumePage) {
+        this.resumePage = false;
+        this.tabs.covered = false;
+      } else this.tabs.home();
       this.refresh();
     } else this.render();
   }
@@ -195,12 +238,30 @@ export class Browser {
         ]).popup({ window: win });
     });
     w.on("render-process-gone", () => {
+      this.pendingDialog?.(false);
       if (!win.isDestroyed() && !exiting) w.reload();
     });
     win.on("resize", () => this.tabs.layout());
     win.on("maximize", () => this.render());
     win.on("unmaximize", () => this.render());
-    win.on("close", () => {
+    win.on("close", (event) => {
+      if (
+        !exiting &&
+        !this.confirmedClose &&
+        this.tabs.items.length > 1 &&
+        wizard !== this
+      ) {
+        event.preventDefault();
+        void this.ask("Закрыть все вкладки этого окна?", "Закрыть").then(
+          (ok) => {
+            if (ok && !win.isDestroyed()) {
+              this.confirmedClose = true;
+              win.close();
+            }
+          },
+        );
+        return;
+      }
       snapshot();
       if (wizard === this) wizard = undefined;
       windows.delete(this);
@@ -246,16 +307,45 @@ export class Browser {
     });
   }
   refresh = (page?: string) => {
+    if (
+      page === "island" &&
+      this.ctx.profile.settings.collapsed &&
+      this.panel
+    ) {
+      this.panel = "";
+      this.panelData();
+    }
     if (page === "island")
       return this.send("island", !this.ctx.profile.settings.collapsed);
-    if (page && this.tabs.active?.page !== page) return;
+    if (
+      page === "history" &&
+      !this.tabs.active?.url &&
+      this.tabs.active?.page === "home"
+    ) {
+      if (this.panel === page) this.panelData();
+      page = "home";
+    }
+    if (page && this.tabs.active?.page !== page) {
+      if (this.panel === page) this.panelData();
+      return;
+    }
     this.tabs.layout();
     this.render();
+    if (this.panel && (!page || this.panel === page)) this.panelData();
     const t = this.tabs.active;
     if (!t || t.url) return;
     const p = this.ctx.profile;
     this.send("data", {
       page: t.page,
+      icons: p.icons,
+      home:
+        t.page === "home"
+          ? {
+              config: p.studio,
+              bookmarks: p.bookmarks,
+              recent: p.history.slice(0, 6),
+            }
+          : undefined,
       items:
         t.page === "settings"
           ? p.grants
@@ -268,7 +358,7 @@ export class Browser {
   };
   bind(w: WebContents) {
     w.on("before-input-event", (e, i) => {
-      if (i.type !== "keyDown") return;
+      if (i.type !== "keyDown" || this.pendingDialog) return;
       const k = i.key.toLowerCase();
       if (k === "f11") {
         e.preventDefault();
@@ -404,7 +494,7 @@ export class Browser {
   run(action: string, a?: any, b?: any) {
     this.command(action, a, b).catch((e) => {
       console.error(e);
-      this.send("notice", "Не удалось выполнить действие");
+      void this.ask("Не удалось выполнить действие", "OK");
     });
   }
   async command(action: string, a?: any, b?: any) {
@@ -414,6 +504,10 @@ export class Browser {
       w = x.current;
     const tab = x.items.find((v) => v.id === a);
     const s = p.settings;
+    if (this.pendingDialog) {
+      if (action === "answer") this.pendingDialog(a === true);
+      return;
+    }
     if (
       wizard === this &&
       ![
@@ -431,9 +525,20 @@ export class Browser {
     )
       return;
     if (action === "welcome" && !ctx.incognito) {
-      if (a === "restart" && t.page === "settings" && !t.url) {
+      if (
+        a === "restart" &&
+        ((t.page === "settings" && !t.url) || this.panel === "settings")
+      ) {
         if (wizard) return wizard.win.focus();
         wizard = this;
+        if (this.panel) {
+          this.resumePage = true;
+          this.panel = "";
+          x.covered = true;
+          x.panelWidth = 0;
+          x.layout();
+          this.panelData();
+        }
         return this.moveWelcome(0);
       }
       if (wizard !== this || p.welcomeStep === null || b !== p.welcomeStep)
@@ -452,6 +557,7 @@ export class Browser {
       case "welcomeClosed":
         return this.dismissWelcome();
       case "ready":
+        if (!this.panel) x.panelWidth = 0;
         // After a shell reload there may be no exit animation to acknowledge.
         this.dismissWelcome();
         return this.refresh();
@@ -530,6 +636,11 @@ export class Browser {
         if (tab) x.add(tab.url, tab.page);
         return;
       case "others":
+        if (
+          x.items.length > 2 &&
+          !(await this.ask("Закрыть остальные вкладки?", "Закрыть"))
+        )
+          return;
         if (tab) {
           x.select(tab);
           for (const other of [...x.items]) if (other !== tab) x.close(other);
@@ -553,6 +664,10 @@ export class Browser {
         win.webContents.focus();
         return this.send("focus");
       case "home":
+        if (this.panel) {
+          this.panel = "";
+          this.panelData();
+        }
         return x.home();
       case "history":
       case "settings":
@@ -604,6 +719,10 @@ export class Browser {
         }
         return;
       case "escape":
+        if (this.panel) {
+          this.panel = "";
+          return this.panelData();
+        }
         if (!x.finding) {
           if (w?.isLoading()) w.stop();
           w?.focus();
@@ -631,6 +750,40 @@ export class Browser {
         if (!t.error && web(t.url))
           toggle(p.bookmarks, { url: t.url, title: t.title });
         break;
+      case "wallpaperError":
+        return this.ask(
+          "Не удалось сохранить фон. Выберите PNG, JPEG или WebP до 20 МБ.",
+          "OK",
+        );
+      case "studio":
+        if (t.url || t.page !== "home") return;
+        if (a === "reset") {
+          p.studio = {
+            ...defaultHome(),
+            notes: p.studio.notes,
+            tasks: p.studio.tasks,
+            pins: p.studio.pins,
+          };
+          s.ambient = s.trail = true;
+        } else if (a === "reorder") {
+          if (!Array.isArray(b) || b.length !== 2) return;
+          const [from, to] = b;
+          if (
+            ![from, to].every(
+              (i) => Number.isInteger(i) && i >= 0 && i < p.shortcuts.length,
+            )
+          )
+            return;
+          p.shortcuts.splice(to, 0, p.shortcuts.splice(from, 1)[0]);
+        } else changeHome(p.studio, a, b);
+        if (a === "notes") {
+          p.schedule();
+          for (const browser of windows)
+            if (browser !== this && browser.ctx === ctx)
+              browser.send("notes", p.studio.notes);
+          return;
+        }
+        return ctx.update("home");
       case "shortcut": {
         const url =
           typeof a === "string"
@@ -647,12 +800,45 @@ export class Browser {
       case "remove":
         {
           const key: string = a;
-          if (key === "history" || key === "bookmarks" || key === "shortcuts")
+          if (key === "history" || key === "bookmarks" || key === "shortcuts") {
             p[key] = p[key].filter((l) => l.url !== b);
+            if (web(b)) {
+              const origin = new URL(b).origin;
+              if (
+                ![p.history, p.bookmarks, p.shortcuts].some((list) =>
+                  list.some((link) => new URL(link.url).origin === origin),
+                )
+              )
+                delete p.icons[origin];
+            }
+          }
         }
         break;
       case "download":
         return ctx.downloads.act(a, b);
+      case "panel":
+        if (
+          ![
+            "",
+            "history",
+            "bookmarks",
+            "downloads",
+            "settings",
+            "extensions",
+            "overview",
+            "studio",
+          ].includes(a)
+        )
+          return;
+        this.panel = a;
+        this.panelData();
+        return;
+      case "panelWidth":
+        if (Number.isInteger(a) && a >= 0 && a <= 700) {
+          x.panelWidth = a;
+          x.layout();
+        }
+        return;
       case "islandWidth":
         return x.setSidebarWidth(a);
       case "toggleIsland":
@@ -686,17 +872,19 @@ export class Browser {
       case "clear":
         if (!["history", "cookies", "cache"].includes(a)) return;
         if (
-          (
-            await dialog.showMessageBox(win, {
-              message: this.tr("Удалить выбранные данные?"),
-              buttons: [this.tr("Отмена"), this.tr("Удалить")],
-              defaultId: 0,
-              cancelId: 0,
-            })
-          ).response !== 1
+          !(await this.ask(
+            a === "history"
+              ? "Очистить всю историю посещений?"
+              : a === "cookies"
+                ? "Удалить cookies и данные сайтов? Может потребоваться повторный вход."
+                : "Очистить кеш браузера?",
+          ))
         )
           return;
-        if (a === "history") p.history = [];
+        if (a === "history") {
+          p.history = [];
+          p.icons = {};
+        }
         if (a === "cookies")
           await ctx.session.clearStorageData({ storages: ["cookies"] });
         if (a === "cache") await ctx.session.clearCache();

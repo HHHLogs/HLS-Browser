@@ -5,7 +5,7 @@ import pngToIco from "png-to-ico";
 const output = "ui/generated";
 await mkdir(output, { recursive: true });
 const names =
-  "house arrow-left arrow-right rotate-cw search ellipsis-vertical chevron-down chevron-right chevron-left layout-grid panels-top-left clock bookmark download puzzle settings cpu shield-check zap gamepad-2 plus x minus square copy globe check arrow-up-right".split(
+  "house arrow-left arrow-right rotate-cw search ellipsis-vertical chevron-down chevron-right chevron-left layout-grid clock bookmark download puzzle settings cpu shield-check zap gamepad-2 plus x minus square copy globe check arrow-up-right sliders-horizontal pencil trash-2 grip-vertical eye eye-off arrow-up arrow-down maximize-2 minimize-2".split(
     " ",
   );
 const symbols = await Promise.all(

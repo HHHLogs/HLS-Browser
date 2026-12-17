@@ -23,17 +23,17 @@
   --radius: 14px;
   --small: 8px;
   --pill: 40px;
-  --top: 55px;
-  --toolbar: 57px;
-  --rail: 78px;
-  --find: 44px;
-  --control: 40px;
-  --tile: 56px;
+  --top: 45px;
+  --toolbar: 47px;
+  --rail: 64px;
+  --find: 36px;
+  --control: 33px;
+  --tile: 48px;
   --quick: 135ms;
   --ease: 210ms;
   --dim: 0.68;
   --font: "Segoe UI", Arial, sans-serif;
-  --body: 15px;
+  --body: 14px;
   --label: 14px;
-  --input: 16px;
+  --input: 15px;
 }

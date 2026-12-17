@@ -6,7 +6,7 @@ import {
   type WebContents,
 } from "electron";
 import { Workspace } from "./workspace";
-import { remember } from "./library";
+import { favicon, pageTitle, remember } from "./library";
 import { web } from "./navigation";
 import type { Context } from "./sessions";
 
@@ -26,12 +26,14 @@ type Tab = {
   error: string;
   view?: WebContentsView;
 };
-const SIDEBAR_WIDTH = 78;
+const SIDEBAR_WIDTH = 64;
 export class Tabs extends Workspace<Tab> {
   private seq = 0;
   private shown?: WebContentsView;
   private closed: string[] = [];
   finding = false;
+  covered = false;
+  panelWidth = 0;
   private sidebarWidth: number;
   setSidebarWidth(width: number) {
     if (
@@ -87,8 +89,12 @@ export class Tabs extends Workspace<Tab> {
       this.shown = view;
     }
     const [width, height] = this.win.getContentSize();
-    const x = this.sidebarWidth;
-    const y = 112 + (this.finding ? 44 : 0);
+    view?.setVisible(!this.covered);
+    const x = Math.max(
+      this.sidebarWidth,
+      Math.min(this.panelWidth, width - 200),
+    );
+    const y = 92 + (this.finding ? 36 : 0);
     view?.setBounds({
       x,
       y,
@@ -198,9 +204,39 @@ export class Tabs extends Workspace<Tab> {
       }
       sync();
     });
+    const profile = this.ctx.profile;
+    const updateTitle = () => {
+      if (!profile.settings.saveHistory || !web(t.url)) return;
+      const entry = profile.history.find((l) => l.url === t.url);
+      const title = pageTitle(t.url, t.title);
+      if (entry && entry.title !== title) {
+        entry.title = title;
+        this.ctx.update("history");
+      }
+    };
+    w.on("page-favicon-updated", (_, icons) => {
+      if (!valid() || !web(t.url) || this.ctx.incognito) return;
+      const url = t.url,
+        origin = new URL(url).origin;
+      const wanted = () =>
+        [profile.history, profile.shortcuts, profile.bookmarks].some((list) =>
+          list.some((link) => new URL(link.url).origin === origin),
+        );
+      if (profile.icons[origin] || !wanted()) return;
+      void favicon(w.session, url, icons)
+        .then((image) => {
+          if (!image || !valid() || !wanted()) return;
+          profile.icons[origin] = image;
+          const keys = Object.keys(profile.icons);
+          if (keys.length > 128) delete profile.icons[keys[0]];
+          this.ctx.update("history");
+        })
+        .catch(() => {});
+    });
     w.on("page-title-updated", (_, title) => {
       if (valid()) {
         t.title = title.slice(0, 300) || t.url;
+        updateTitle();
         sync();
       }
     });
@@ -212,7 +248,7 @@ export class Tabs extends Workspace<Tab> {
       if (!this.ctx.incognito && this.ctx.profile.settings.saveHistory) {
         remember(this.ctx.profile.history, {
           url,
-          title: t.title,
+          title: pageTitle(url, t.title),
           time: Date.now(),
         });
       }
@@ -228,10 +264,8 @@ export class Tabs extends Workspace<Tab> {
     });
     w.on("did-finish-load", () => {
       if (!valid()) return;
-      if (this.ctx.profile.settings.saveHistory) {
-        const entry = this.ctx.profile.history.find((h) => h.url === t.url);
-        if (entry) entry.title = w.getTitle().slice(0, 300) || t.url;
-      }
+      t.title = w.getTitle().slice(0, 300) || t.url;
+      updateTitle();
       sync();
     });
     w.on("did-fail-load", (_, code, reason, url, main) => {

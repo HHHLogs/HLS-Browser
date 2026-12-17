@@ -1,0 +1,282 @@
+function createDrawer(send) {
+  const host = el("aside"),
+    body = el("div", null, "drawer-content"),
+    close = button("", () => select(""));
+  host.id = "drawer";
+  host.hidden = true;
+  close.append(icon("x"));
+  close.title = tr("Закрыть");
+  close.className = "drawer-close";
+  host.append(body, close);
+  document.body.append(host);
+  const controls = [...document.querySelectorAll("#rail button:not(#home)")];
+  let key = "",
+    requested = "",
+    p = 0,
+    frame,
+    last,
+    origin = 100,
+    lastWidth = 0;
+  for (const b of controls) {
+    b.dataset.panel =
+      b.id === "overview"
+        ? "overview"
+        : b.dataset.action === "menu"
+          ? "extensions"
+          : b.dataset.action;
+    b.onclick = () => select(b.dataset.panel);
+    b.setAttribute("aria-controls", "drawer");
+  }
+  function select(name) {
+    requested = requested === name ? "" : name;
+    send("panel", requested);
+  }
+  function bounds() {
+    const r = host.getBoundingClientRect();
+    const width = Math.round(r.right + 5);
+    if (width !== lastWidth) {
+      lastWidth = width;
+      send("panelWidth", width);
+    }
+  }
+  function paint() {
+    const u = p * p * (3 - 2 * p),
+      swell = Math.sin(p * Math.PI);
+    const w = host.offsetWidth,
+      h = host.offsetHeight;
+    const x = 12 + (w - 12) * u,
+      y = origin + (h / 2 - origin) * u;
+    const half = 14 + (h / 2 - 14) * u;
+    const top = y - half,
+      bottom = y + half;
+    const r = Math.min(x / 2, half, 23 + 90 * swell);
+    const middle = origin;
+    const left = 20 * u;
+    // Cubic waist rooted in the selected icon, with a rounded expanding tip.
+    const neck = Math.min(17, (bottom - top) / 3);
+    host.style.clipPath =
+      "path('M0 " +
+      (middle - neck) +
+      " Q" +
+      left +
+      " " +
+      middle +
+      " " +
+      left +
+      " " +
+      (top + r) +
+      " Q" +
+      left +
+      " " +
+      top +
+      " " +
+      (left + r) +
+      " " +
+      top +
+      " H" +
+      (x - r) +
+      " Q" +
+      x +
+      " " +
+      top +
+      " " +
+      x +
+      " " +
+      (top + r) +
+      " V" +
+      (bottom - r) +
+      " Q" +
+      x +
+      " " +
+      bottom +
+      " " +
+      (x - r) +
+      " " +
+      bottom +
+      " H" +
+      (left + r) +
+      " Q" +
+      left +
+      " " +
+      bottom +
+      " " +
+      left +
+      " " +
+      (bottom - r) +
+      " Q" +
+      left +
+      " " +
+      middle +
+      " 0 " +
+      (middle + neck) +
+      " Z')";
+    host.style.setProperty(
+      "--appear",
+      Math.min(1, Math.max(0, (p - 0.58) / 0.42)),
+    );
+    document.querySelector(".island-glass").style.transform = swell
+      ? "scaleX(" + (1 + swell * 0.12) + ")"
+      : "";
+    if (!p && !key) {
+      host.hidden = true;
+      body.replaceChildren();
+      lastWidth = 0;
+      send("panelWidth", 0);
+    }
+  }
+  function tick(now) {
+    frame = 0;
+    const target = key ? 1 : 0;
+    const delta = effects.instant ? 1 : Math.max(0, now - last) / 470;
+    last = now;
+    p = target ? Math.min(1, p + delta) : Math.max(0, p - delta);
+    paint();
+    if (p !== target) frame = requestAnimationFrame(tick);
+  }
+  function updateOrigin() {
+    const anchor =
+      controls.find((b) => b.dataset.panel === key) ||
+      document.querySelector("#rail [data-action=settings]");
+    if (!anchor) return;
+    const pos = anchor.getBoundingClientRect();
+    origin = Math.min(
+      host.offsetHeight - 34,
+      Math.max(34, pos.y + pos.height / 2 - host.offsetTop),
+    );
+  }
+  function render(data) {
+    const changed = data.key !== key;
+    const oldKey = key;
+    key = requested = data.key;
+    editLayout(key === "studio");
+    if (key) {
+      savedIcons = data.icons || {};
+      host.hidden = false;
+      host.dataset.open = key;
+      host.classList.toggle("studio", key === "studio");
+      bounds();
+      updateOrigin();
+      const scroll = body.scrollTop;
+      const filter = body.querySelector(".filter");
+      const focused = filter && document.activeElement === filter;
+      const section =
+        key === "settings"
+          ? settings(data.items)
+          : key === "studio"
+            ? studioControls()
+            : key === "extensions"
+              ? extensions(data.items)
+              : key === "overview"
+                ? overview()
+                : library(key, data.items);
+      body.replaceChildren(section);
+      if (!changed && filter && section.querySelector(".filter")) {
+        const input = section.querySelector(".filter");
+        input.value = filter.value;
+        input.oninput();
+        if (focused) input.focus();
+      }
+      body.scrollTop = changed ? 0 : scroll;
+      if (changed) {
+        if (p > 0.6)
+          effects.play(section, [
+            { opacity: 0, translate: "-8px 0" },
+            { opacity: 1, translate: "0 0" },
+          ]);
+        close.title = tr("Закрыть");
+        if (!host.contains(document.activeElement))
+          close.focus({ preventScroll: true });
+      }
+    } else {
+      delete host.dataset.open;
+      if (host.contains(document.activeElement)) {
+        const target =
+          oldKey === "studio"
+            ? $("#studio")
+            : controls.find((b) => b.ariaExpanded === "true");
+        target?.focus({ preventScroll: true });
+      }
+    }
+    for (const b of controls) {
+      b.setAttribute("aria-expanded", String(key === b.dataset.panel));
+      b.classList.toggle("chosen", key === b.dataset.panel);
+    }
+    $("#home").classList.toggle(
+      "chosen",
+      !key && current?.page === "home" && !current?.url,
+    );
+    if (changed) {
+      last = performance.now();
+      cancelAnimationFrame(frame);
+      tick(last);
+    }
+  }
+  function overview() {
+    const section = el("section");
+    section.append(el("h1", tr("Все вкладки")));
+    for (const t of state.tabs) {
+      const choose = button(
+        t.title,
+        () => {
+          select("");
+          send("select", t.id);
+        },
+        "truncate",
+      );
+      if (t.id === state.active) choose.prepend(icon("check"));
+      section.append(
+        row(
+          choose,
+          button("×", () => send("close", t.id)),
+        ),
+      );
+    }
+    return section;
+  }
+  function extensions(items) {
+    const section = el("section");
+    section.append(el("h1", tr("Инструменты браузера")));
+    for (const [id, name] of [
+      ["adblock", "AdBlock"],
+      ["turboMode", tr("Турбо")],
+    ]) {
+      const field = el("input");
+      field.type = "checkbox";
+      field.checked = state.settings[id];
+      field.ariaLabel = name;
+      field.onchange = () => send("setting", id, field.checked);
+      section.append(row(el("span", name), field));
+    }
+    section.append(el("h2", tr("Расширения")));
+    for (const name of items.length ? items : [tr("Нет записей")])
+      section.append(row(el("span", name)));
+    return section;
+  }
+  new ResizeObserver(() => {
+    if (key) {
+      bounds();
+      updateOrigin();
+      paint();
+    }
+  }).observe(host);
+  effects.addEventListener("change", () => {
+    if (frame && effects.instant) {
+      cancelAnimationFrame(frame);
+      tick(performance.now());
+    }
+  });
+  host.addEventListener("click", (e) => {
+    if (e.target.closest(".visit")) select("");
+  });
+  return {
+    get key() {
+      return key;
+    },
+    render,
+    select,
+    sync(s) {
+      if (key === "overview") body.replaceChildren(overview());
+      if (key === "settings") syncNightSettings(s.settings, body);
+    },
+  };
+}

@@ -6,7 +6,7 @@
   left: 0;
   top: var(--top);
   width: var(--rail);
-  height: min(514px, calc(100% - var(--top) - 7px));
+  height: min(var(--island-height, 360px), calc(100% - var(--top) - 7px));
   isolation: isolate;
   z-index: 2;
   pointer-events: none;
@@ -58,9 +58,9 @@
 }
 #collapse {
   pointer-events: auto;
-  top: 7px;
-  width: 54px;
-  height: 42px;
+  top: 4px;
+  width: 40px;
+  height: 38px;
   border-radius: var(--pill);
   color: var(--ice);
   padding: 0;
@@ -75,26 +75,26 @@
   filter: drop-shadow(0 0 5px var(--edge));
 }
 #collapse svg {
-  width: 23px;
-  height: 23px;
+  width: 20px;
+  height: 20px;
   stroke-width: 2;
 }
 #rail {
-  top: 54px;
+  top: 46px;
   bottom: 18px;
   display: flex;
   flex-direction: column;
   justify-content: space-evenly;
   align-items: center;
-  width: 52px;
+  width: 44px;
 }
 #rail button {
   pointer-events: auto;
   position: relative;
   min-height: 0;
   flex: 1;
-  max-height: 48px;
-  width: 46px;
+  max-height: 40px;
+  width: 40px;
   border-radius: var(--pill);
   padding: 0;
   color: #dfedff;
@@ -131,8 +131,8 @@
   box-shadow: var(--glow);
 }
 #rail svg {
-  width: 23px;
-  height: 23px;
+  width: 20px;
+  height: 20px;
   stroke-width: 1.6;
 }
 @media (max-height: 550px) {

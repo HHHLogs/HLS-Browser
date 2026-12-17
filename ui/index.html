@@ -4,13 +4,14 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
     />
     <title>HLS Browser</title>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="light.css" />
     <link rel="stylesheet" href="welcome.css" />
     <link rel="stylesheet" href="night.css" />
+    <link rel="stylesheet" href="shell.css" />
   </head>
   <body class="booting">
     <header>
@@ -26,6 +27,12 @@
         title="Новая вкладка (Ctrl+T)"
       ></button>
       <div class="drag"></div>
+      <button
+        id="turbo"
+        data-icon="zap"
+        title="Turbo Mode"
+        aria-pressed="false"
+      ></button>
       <button
         id="night"
         data-action="toggleNight"
@@ -150,11 +157,6 @@
           title="Все вкладки"
         ></button>
         <button
-          data-action="window"
-          data-icon="panels-top-left"
-          title="Новое окно"
-        ></button>
-        <button
           data-action="history"
           data-icon="clock"
           title="История"
@@ -232,9 +234,13 @@
     <script src="locale.js"></script>
     <script src="moon.js"></script>
     <script src="night.js"></script>
+    <script src="effects.js"></script>
     <script src="theme.js"></script>
     <script src="welcome.js"></script>
     <script src="island.js"></script>
+    <script src="ambient.js"></script>
+    <script src="drawer.js"></script>
+    <script src="studio.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

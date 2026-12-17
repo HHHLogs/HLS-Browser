@@ -27,17 +27,10 @@ $("#bookmark").onclick = () =>
   send(current.url && !current.error ? "bookmark" : "bookmarks");
 const island = createIsland(send);
 const welcome = createWelcome(send);
-$("#overview").onclick = (e) => {
-  if (current.url || !state.settings.nightModeEnabled) return send("overview");
-  popup(
-    e,
-    state.tabs.map((t) => [
-      t.title,
-      () => send("select", t.id),
-      t.id === state.active ? "✓" : "",
-    ]),
-  );
-};
+const ambient = new AmbientController();
+$("#turbo").onclick = () =>
+  send("setting", "turboMode", !state.settings.turboMode);
+const drawer = createDrawer(send);
 function popup(e, items) {
   e.preventDefault();
   const panel = $("#popup");
@@ -76,7 +69,12 @@ function accessories(s, t) {
   $("#provider").textContent = engine.value.slice(0, 1);
   $("#provider").dataset.engine = engine.value;
   for (const node of document.querySelectorAll("#rail button"))
-    node.classList.toggle("chosen", !t.url && t.page === node.dataset.action);
+    node.classList.toggle(
+      "chosen",
+      drawer.key
+        ? drawer.key === node.dataset.panel
+        : !t.url && t.page === node.dataset.action,
+    );
   $("#magnify").hidden = !!t.url;
   $("#bookmark").classList.toggle("marked", s.marked);
   $("#bookmark").title = t.url ? tr("Закладка (Ctrl+D)") : tr("Закладки");
@@ -122,6 +120,7 @@ $("#shortcut").onsubmit = (e) => {
 function tabs(s, changed) {
   if (drag) return;
   const bar = $("#tabs");
+  const before = tabMotion.capture(bar);
   const nodes = s.tabs.map((t) => {
     const tab = el(
       "div",
@@ -141,14 +140,29 @@ function tabs(s, changed) {
       e.dataTransfer.setData("text/plain", String(t.id));
     };
     tab.ondragover = (e) => {
-      if (drag) e.preventDefault();
+      if (!drag) return;
+      e.preventDefault();
+      const source = bar.querySelector('[data-tab-id="' + drag + '"]');
+      if (!source || source === tab) return;
+      const old = tabMotion.capture(bar);
+      const right = source.offsetLeft < tab.offsetLeft;
+      const r = tab.getBoundingClientRect();
+      if (e.clientX > r.x + r.width / 2 !== right) return;
+      tab[right ? "after" : "before"](source);
+      tabMotion.play(bar, old);
     };
     tab.ondrop = (e) => {
       e.preventDefault();
-      if (drag) send("move", drag, t.id);
+      if (drag) {
+        const index = Array.from(bar.children).findIndex(
+          (node) => Number(node.dataset.tabId) === drag,
+        );
+        send("move", drag, drag === t.id ? s.tabs[index]?.id : t.id);
+      }
       drag = null;
     };
     tab.ondragend = () => {
+      if (!drag) return;
       drag = null;
       tabs(state, false);
     };
@@ -186,11 +200,13 @@ function tabs(s, changed) {
     return tab;
   });
   bar.replaceChildren(...nodes);
+  tabMotion.play(bar, before);
   if (changed)
     bar.querySelector(".active")?.scrollIntoView({ inline: "nearest" });
 }
 function selectVisibleTab(id) {
   const bar = $("#tabs");
+  const before = tabMotion.capture(bar);
   const active = bar.querySelector(".active");
   active?.classList.remove("active", "selected-now");
   active?.setAttribute("aria-selected", "false");
@@ -198,6 +214,7 @@ function selectVisibleTab(id) {
   next.classList.add("active", "selected-now");
   next.setAttribute("aria-selected", "true");
   next.scrollIntoView({ inline: "nearest" });
+  tabMotion.play(bar, before);
 }
 function render(s) {
   localize(s.settings.language);
@@ -224,6 +241,12 @@ function render(s) {
     });
   state = s;
   current = t;
+  document.documentElement.toggleAttribute("data-software", s.softwareGraphics);
+  effects.setTurbo(s.settings.turboMode);
+  $("#turbo").ariaPressed = String(s.settings.turboMode);
+  $("#turbo").title = tr(
+    s.settings.turboMode ? "Отключить Turbo Mode" : "Включить Turbo Mode",
+  );
   applyTheme(
     s.settings,
     s.welcomeStep !== null,
@@ -239,6 +262,9 @@ function render(s) {
   )
     url.blur();
   if (update) {
+    clearTimeout(clockTimer);
+    if (drawer.key === "studio" && (t.url || t.page !== "home"))
+      drawer.select("");
     $("dialog").close();
     $("#popup").hidePopover();
   }
@@ -247,6 +273,8 @@ function render(s) {
   $("#home").hidden = !s.settings.home;
   island.setExpanded(!s.settings.collapsed);
   welcome.render(s);
+  drawer.sync(s);
+  ambient.sync();
   $("#max").title = s.max ? tr("Восстановить") : tr("Развернуть");
   paintIcon($("#max"), s.max ? "copy" : "square");
   $("#back").disabled = !s.back;
@@ -271,8 +299,9 @@ function render(s) {
   }
   if (update) {
     if (!t.url && t.page === "home" && $(".start")) {
-      $(".search input").value = "";
-      $(".links").scrollTop = 0;
+      if ($(".search input")) $(".search input").value = "";
+      if ($(".links")) $(".links").scrollTop = 0;
+      renderClock();
       return;
     }
     main.replaceChildren();
@@ -295,7 +324,16 @@ const siteIcons = {
   "roblox.com": "roblox",
   "chess.com": "game",
 };
+let savedIcons = {};
 function siteIcon(link) {
+  const image = savedIcons[new URL(link.url).origin];
+  if (image) {
+    const img = el("img", null, "site");
+    img.src = image;
+    img.alt = "";
+    img.onerror = () => img.replaceWith(icon("globe"));
+    return img;
+  }
   const kind =
     siteIcons[new URL(link.url).hostname.replace(/^(www|web)\./, "")];
   if (!kind)
@@ -327,7 +365,7 @@ function home(items) {
     else input.focus();
   };
   const links = el("div", null, "links");
-  for (const link of items) {
+  for (const [index, link] of items.entries()) {
     const tile = el("div", null, "tile");
     const background = () => send("background", link.url);
     const open = button("", (e) =>
@@ -357,8 +395,27 @@ function home(items) {
       popup(e, [
         [tr("Открыть"), open.onclick],
         [tr("Открыть в фоновой вкладке"), background],
+        ...(index > 0
+          ? [
+              [
+                tr("Переместить влево"),
+                () => editHome("reorder", [index, index - 1]),
+              ],
+            ]
+          : []),
+        ...(index < items.length - 1
+          ? [
+              [
+                tr("Переместить вправо"),
+                () => editHome("reorder", [index, index + 1]),
+              ],
+            ]
+          : []),
         [tr("Удалить ярлык"), remove.onclick],
       ]);
+    reorderable(tile, "hls-shortcut", index, (from, to) =>
+      editHome("reorder", [Number(from), to]),
+    );
     tile.append(open, remove);
     links.append(tile);
   }
@@ -371,7 +428,7 @@ function home(items) {
   const tile = el("div", null, "tile");
   tile.append(add);
   links.append(tile);
-  section.append(heading, form, links);
+  composeHome(section, { logo: heading, search: form, links });
   if (state.incognito)
     section.append(
       el(
@@ -401,12 +458,6 @@ function home(items) {
       "shield-check",
       tr("Блокировать запросы к основным рекламным доменам"),
     ],
-    [
-      "turbo",
-      tr("Турбо"),
-      "zap",
-      tr("Заранее подключаться к сайту при наведении на ярлык"),
-    ],
   ]) {
     const action = button(title, () =>
       send("setting", key, !state.settings[key]),
@@ -417,6 +468,13 @@ function home(items) {
     action.id = key;
     footer.append(action);
   }
+  const studio = iconButton(
+    "sliders-horizontal",
+    "Настроить главный экран",
+    () => drawer.select("studio"),
+  );
+  studio.id = "studio";
+  footer.append(studio);
   section.append(footer);
   send("memory");
   return section;
@@ -427,7 +485,7 @@ function row(...nodes) {
   return r;
 }
 function settings(grants) {
-  const section = el("section");
+  const section = el("section", null, "settings-page");
   section.append(el("h1", tr("Настройки")));
   const group = (title, ...rows) => {
     const card = el("div", null, "card");
@@ -527,6 +585,7 @@ function settings(grants) {
   group(
     tr("Внешний вид"),
     setting(tr("Оформление"), "theme", ["dark", "light"]),
+    setting("Turbo Mode", "turboMode"),
     setting(tr("Компактные списки"), "compact"),
     setting(
       tr("Масштаб при загрузке страницы"),
@@ -620,10 +679,12 @@ function library(page, items) {
           (l.time
             ? new Date(l.time).toLocaleString(document.documentElement.lang) +
               " · "
-            : "") + l.url,
+            : "") + new URL(l.url).hostname,
           "truncate",
         ),
       );
+      open.classList.add("visit");
+      open.prepend(siteIcon(l));
       card.append(
         row(
           open,
@@ -643,7 +704,14 @@ function library(page, items) {
   return section;
 }
 listen((topic, data) => {
+  if (topic === "notes" && homeData) {
+    homeData.config.notes = data;
+    const notes = main.querySelector("textarea");
+    if (notes && notes !== document.activeElement) notes.value = data;
+  }
   if (topic === "state") render(data);
+  if (topic === "panelData") drawer.render(data);
+  if (topic === "dialog") hlsDialog(data);
   if (topic === "nightMenu") {
     const menu =
       document.activeElement?.dataset.action === "menu"
@@ -684,10 +752,25 @@ listen((topic, data) => {
     noticeTimer = setTimeout(() => (out.hidden = true), 3200);
   }
   if (topic === "data" && data.page === current?.page && !current.url) {
+    savedIcons = data.icons || {};
     const { page, items } = data;
     const scroll = main.scrollTop;
-    const field = main.querySelector("input:focus");
+    if (data.home) homeData = data.home;
+    const existing = new Set(
+      [...main.querySelectorAll("[data-module]")].map(
+        (node) => node.dataset.module,
+      ),
+    );
+    const field = main.querySelector("input:focus,textarea:focus");
+    const selector = field?.matches("textarea")
+      ? "textarea"
+      : field?.closest(".search")
+        ? ".search input"
+        : field?.closest(".home-card")
+          ? ".home-card form input"
+          : ".filter";
     const draft = field?.value;
+    const oldGrid = main.querySelector(".modules")?.scrollTop;
     main.replaceChildren(
       page === "home"
         ? home(items)
@@ -695,15 +778,35 @@ listen((topic, data) => {
           ? settings(items)
           : library(page, items),
     );
-    if (field && field.type === "text") {
-      const replacement = main.querySelector("input");
+    if (page === "home") {
+      if (drawer.key === "studio")
+        drawer.render({ key: "studio", icons: savedIcons });
+      editLayout(drawer.key === "studio");
+      renderClock();
+      if (oldGrid) main.querySelector(".modules").scrollTop = oldGrid;
+      if (state.settings.ambient && state.welcomeStep === null) {
+        for (const node of main.querySelectorAll("[data-module]"))
+          if (!existing.has(node.dataset.module))
+            effects.play(
+              node,
+              [
+                { opacity: 0.35, translate: "0 5px" },
+                { opacity: 1, translate: "0 0" },
+              ],
+              220,
+            );
+      }
+    }
+    if (field && selector !== ".home-card form input") {
+      const replacement = main.querySelector(selector);
       if (replacement) {
         replacement.value = draft;
-        replacement.dispatchEvent(new Event("input"));
-        replacement.focus();
+        if (selector === ".filter") replacement.oninput();
+        replacement.focus({ preventScroll: true });
       }
     }
     main.scrollTop = scroll;
   }
 });
 send("ready");
+installTooltips();
