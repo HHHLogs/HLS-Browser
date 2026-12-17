@@ -1,0 +1,30 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Скачать HLS Browser</title><link rel="icon" href="app.png">
+<style>body{margin:0;min-height:100svh;display:grid;place-items:center;background:#04101e url(landscape.png) center bottom/cover;color:white;text-align:center;font:17px/1.55 system-ui}main{margin:18px;padding:40px 26px;max-width:490px;background:#051224d9;border:1px solid #95d5ff44;border-radius:32px;backdrop-filter:blur(16px)}h1{font-size:clamp(32px,6vw,52px);letter-spacing:-.05em;margin:8px 0}p{color:#c2dbf5;margin:0 0 24px}a{color:#95d8ff}button{display:inline-block;color:white;background:#0963db;padding:14px 26px;border-radius:32px;text-decoration:none;font-weight:600}button:hover{background:#1075ee}small{display:block;margin:20px auto 0;max-width:355px;color:#bdd1ea}</style>
+<main><img src="app.png" width="92" alt=""><h1>HLS Browser</h1><p>0.1.0 Alpha · Windows x64 · 155 МБ</p><button style="border:0;cursor:pointer;font-size:16px">Скачать установщик ↓</button><div role="status"></div><small>Установщик без цифровой подписи. Установка в Windows пока не проверена.</small><small><a href="SHA256.txt">SHA-256</a> · <a href="https://github.com/HHHLogs/HLS-Browser">Исходный код</a></small></main></html>
+<script>
+const button=document.querySelector("button"), info=document.querySelector("[role=status]")
+button.onclick=async()=>{
+button.disabled=true
+try{
+const files=[]
+for(let i=0;i<5;i++){
+info.textContent="Загрузка · "+(i+1)+" из 5"
+const response=await fetch("setup.part0"+i)
+if(!response.ok)throw Error()
+files.push(await response.blob())
+}
+info.textContent="Проверка SHA-256…"
+const blob=new Blob(files,{type:"application/octet-stream"})
+const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),n=>n.toString(16).padStart(2,"0")).join("")
+if(hash!=="7154180954329c026d24450dba1e04058e241c2307fc78a1ef12015f74f15e62")throw Error()
+const a=document.createElement("a")
+a.download="HLS-Night-Setup-x64.exe"
+a.href=URL.createObjectURL(blob)
+a.textContent="Сохранить проверенный файл"
+info.replaceChildren(a)
+a.click()
+setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},120000)
+}catch{info.textContent="Ошибка загрузки или проверки. Повторите попытку."}
+finally{button.disabled=false}
+}
+</script>
