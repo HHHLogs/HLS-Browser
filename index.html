@@ -71,9 +71,9 @@
       >Установщик без цифровой подписи. Установка в Windows пока не
       проверена.</small
     ><small
-      ><a href="SHA256.txt?v=50fdadab7e0c">SHA-256</a> ·
+      ><a href="SHA256.txt?v=914e1d5a6779">SHA-256</a> ·
       <a
-        href="https://github.com/HHHLogs/HLS-Browser/tree/20e601390ae5ff47e45208d08f56f1208ed771dd"
+        href="https://github.com/HHHLogs/HLS-Browser/tree/f5f1c9f7389a286ead6ea69ae2d519a3d5164da5"
         >Исходный код</a
       ></small
     >
@@ -89,7 +89,7 @@
         const files = [];
         for (let i = 0; i < 5; i++) {
           info.textContent = "Загрузка · " + (i + 1) + " из 5";
-          const response = await fetch("build-50fdadab7e0c.part0" + i);
+          const response = await fetch("build-914e1d5a6779.part0" + i);
           if (!response.ok) throw Error();
           files.push(await response.blob());
         }
@@ -103,7 +103,7 @@
         ).join("");
         if (
           hash !==
-          "50fdadab7e0c1eddc9d921a03eec9fea9305a30dac8a2ea3305f582d6c6e0fba"
+          "914e1d5a67798d4d6d0dab9c40a19ec565db88cce8bd4a5e588bfe10b12f8314"
         )
           throw Error();
         const a = document.createElement("a");
