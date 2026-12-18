@@ -173,7 +173,7 @@ function createDrawer(send) {
           : key === "studio"
             ? studioControls()
             : key === "extensions"
-              ? extensions(data.items)
+              ? extensions()
               : key === "overview"
                 ? overview()
                 : library(key, data.items);
@@ -241,7 +241,7 @@ function createDrawer(send) {
     }
     return section;
   }
-  function extensions(items) {
+  function extensions() {
     const section = el("section");
     section.append(el("h1", tr("Инструменты браузера")));
     for (const [id, name] of [
@@ -256,8 +256,7 @@ function createDrawer(send) {
       section.append(row(el("span", name), field));
     }
     section.append(el("h2", tr("Расширения")));
-    for (const name of items.length ? items : [tr("Нет записей")])
-      section.append(row(el("span", name)));
+    section.append(...extensionRows());
     return section;
   }
   new ResizeObserver(() => {

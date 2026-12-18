@@ -1,3 +1,4 @@
+import { validRecord, type Installed } from "./extensions";
 import type { SavedSpace } from "./tabs";
 import { defaultHome, changeHome } from "./home";
 import { nightDefaults, readNightSetting } from "./night";
@@ -83,6 +84,7 @@ export class Profile {
       ? english[text]
       : text;
   }
+  addons: Installed[] = [];
   studio = defaultHome();
   pixelStudio = defaultHome();
   history: Link[] = [];
@@ -105,6 +107,8 @@ export class Profile {
     if (!this.file) return;
     try {
       const data = JSON.parse(await readFile(this.file, "utf8"));
+      if (Array.isArray(data.addons))
+        this.addons = data.addons.filter(validRecord);
       // A profile created before Welcome belongs to a returning user.
       this.welcomeStep =
         Number.isInteger(data.welcomeStep) &&
@@ -163,6 +167,7 @@ export class Profile {
       } = this;
       const data = JSON.stringify({
         welcomeStep: this.welcomeStep,
+        addons: this.addons,
         icons: this.icons,
         studio: this.studio,
         pixelStudio: this.pixelStudio,

@@ -317,6 +317,7 @@ function render(s) {
   }
   if (update || document.activeElement !== url) url.value = t.url;
   $("#private").hidden = !s.incognito;
+  $("#addons").hidden = !s.extensions.some((e) => e.popup);
   $("#home").hidden = !s.settings.home;
   if (!s.pixel) island.setExpanded(!s.settings.collapsed);
   welcome.render(s);
@@ -533,6 +534,50 @@ function row(...nodes) {
   r.append(...nodes);
   return r;
 }
+function extensionRows() {
+  if (state.incognito)
+    return [row(el("span", tr("Расширения недоступны в приватном окне")))];
+  const action = (name, label, id) => {
+    const b = button(tr(label), () => send("addon", name, id));
+    b.dataset.addon = name;
+    return b;
+  };
+  const rows = [
+    row(
+      el("span", tr("Распакованное расширение Manifest V3")),
+      action("install", "Добавить из папки"),
+    ),
+  ];
+  rows.push(
+    row(
+      el(
+        "small",
+        tr(
+          "После изменения расширений обновите открытые сайты. Поддерживается часть API Chrome.",
+        ),
+      ),
+    ),
+  );
+  for (const e of state.extensions) {
+    const title = el("div", e.name + " · " + e.version);
+    const status = el(
+      "small",
+      tr(e.failed ? "Ошибка загрузки" : e.enabled ? "Включено" : "Отключено"),
+    );
+    title.append(el("br"), status);
+    const r = row(title);
+    if (e.popup) r.append(action("popup", "Открыть", e.folder));
+    if (e.options) r.append(action("options", "Параметры", e.folder));
+    r.append(
+      e.enabled
+        ? action("disable", "Отключить", e.folder)
+        : action("enable", "Включить", e.folder),
+      action("remove", "Удалить", e.folder),
+    );
+    rows.push(r);
+  }
+  return rows;
+}
 function settings(grants) {
   const section = el("section", null, "settings-page");
   section.append(el("h1", tr("Настройки")));
@@ -646,13 +691,8 @@ function settings(grants) {
   );
   if (state.pixel) {
     group(tr("Пиксельные эффекты"), ...pixelOptions());
-    group(
-      tr("Расширения"),
-      ...(state.extensions.length ? state.extensions : [tr("Нет записей")]).map(
-        (name) => row(el("span", name)),
-      ),
-    );
   } else nightModeSettings(group, state.settings, send, section);
+  group(tr("Расширения"), ...extensionRows());
   group(
     tr("О браузере"),
     row(
@@ -764,6 +804,10 @@ function library(page, items) {
 }
 const homeDrafts = {};
 listen((topic, data) => {
+  if (topic === "scrollAddons")
+    main
+      .querySelector("[data-addon=install]")
+      ?.scrollIntoView({ block: "center" });
   if (topic === "switched") pixelSwitch.committed();
 
   if (topic === "notes" && homeData) {

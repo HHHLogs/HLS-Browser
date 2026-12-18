@@ -1,3 +1,4 @@
+import { ExtensionManager } from "./extensions";
 import { defaultHome, changeHome } from "./home";
 import {
   app,
@@ -19,6 +20,7 @@ import { change, Profile, systemLanguage } from "./settings";
 import { toggle, remember } from "./library";
 
 import { NightModeController, nightDefaults } from "./night";
+let addons: ExtensionManager;
 let night: NightModeController;
 let softwareGraphics = false;
 const windows = new Set<Browser>();
@@ -68,6 +70,8 @@ export async function launch() {
   );
   await profile.load();
   regular = new Context(profile);
+  addons = new ExtensionManager(regular.session, profile);
+  await addons.restore();
   softwareGraphics = !!app
     .getGPUFeatureStatus()
     .gpu_compositing?.includes("disabled");
@@ -164,11 +168,7 @@ export class Browser {
           ? p.transfers
           : key === "bookmarks" || key === "history"
             ? p[key]
-            : key === "extensions"
-              ? this.ctx.session.extensions
-                  .getAllExtensions()
-                  .map((e) => e.name)
-              : [];
+            : [];
     this.send("panelData", { key, items, icons: p.icons });
   }
   private confirmedClose = false;
@@ -330,9 +330,7 @@ export class Browser {
     this.send("state", {
       ...this.tabs.state(),
       pixel: this.inPixel,
-      extensions: this.inPixel
-        ? this.ctx.session.extensions.getAllExtensions().map((e) => e.name)
-        : [],
+      extensions: incognito ? [] : addons.list(),
       welcomeStep: wizard === this ? p.welcomeStep : null,
       incognito,
       max: this.win.isMaximized(),
@@ -475,6 +473,7 @@ export class Browser {
       ["bookmarks", "Закладки", "Ctrl+Shift+O"],
       ["downloads", "Загрузки", "Ctrl+J"],
       ["find", "Найти на странице", "Ctrl+F"],
+      ...(!this.ctx.incognito ? [["addonSettings", "Расширения", ""]] : []),
       ["settings", "Настройки", "Ctrl+,"],
     ];
     if (
@@ -496,7 +495,7 @@ export class Browser {
     const list: Electron.MenuItemConstructorOptions[] = items.map(
       ([action, label, accelerator]) => ({
         label: this.tr(label),
-        accelerator,
+        accelerator: accelerator || undefined,
         enabled: action !== "find" || !!this.tabs.current,
         click: () => this.run(action),
       }),
@@ -605,6 +604,51 @@ export class Browser {
       return this.send("defaultResult", result);
     }
     switch (action) {
+      case "addonSettings":
+        if (ctx.incognito) return;
+        x.add("", "settings");
+        this.refresh();
+        this.send("scrollAddons");
+        return;
+      case "addonMenu": {
+        if (ctx.incognito) return;
+        const items: Electron.MenuItemConstructorOptions[] = addons
+          .list()
+          .filter((e) => e.popup)
+          .map((e) => ({
+            label: e.name,
+            click: () => this.run("addon", "popup", e.folder),
+          }));
+        items.push({
+          label: this.tr("Управление расширениями"),
+          click: () => this.run("addonSettings"),
+        });
+        return Menu.buildFromTemplate(items).popup({ window: win });
+      }
+      case "addon": {
+        if (ctx.incognito) return;
+        try {
+          await addons.command(win, a, b);
+        } catch (error) {
+          if (!win.isDestroyed())
+            await dialog.showMessageBox(win, {
+              type: "error",
+              message: this.tr("Не удалось загрузить или изменить расширение"),
+              detail: this.tr(
+                "Проверьте manifest.json, совместимость с Manifest V3 и отсутствие дубликатов.",
+              ),
+            });
+        }
+        for (const browser of windows)
+          if (!browser.ctx.incognito) {
+            browser.render();
+            if (browser.panel === "extensions" || browser.panel === "settings")
+              browser.panelData();
+            if (browser.tabs.active?.page === "settings")
+              browser.refresh("settings");
+          }
+        return;
+      }
       case "switchSpace":
         return this.switchSpace(a === true && !s.turboMode);
       case "spaceReady":
