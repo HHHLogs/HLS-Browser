@@ -65,6 +65,13 @@ async function run() {
   await click("[data-move=skip]");
   await check("welcome closed", '!$("#welcome").open');
   await pause(450);
+  const dimensions = () =>
+    ui(`["header", "nav", ".tab", "#address", ".search", ".tile button", ".ram", "#adblock"].map(selector => {
+    const node = $(selector);
+    return [selector, node.offsetHeight, getComputedStyle(node).fontSize,
+      [".tab", ".search", ".tile button"].includes(selector) ? node.offsetWidth : null];
+  })`);
+  const standardDimensions = await dimensions();
   await send("group", 1, "Study");
   await click("#rail [data-action=history]");
   await check("drawer open before switch", 'drawer.key==="history"');
@@ -79,6 +86,8 @@ async function run() {
     'state.tabs.length===1 && state.active<0 && !$("#island").offsetWidth && $("#drawer").hidden && !!$(".pixel-sky") && !!$(".orbit")&& !$(".ambient")',
   );
   await ui("document.fonts.ready");
+  assert.deepEqual(await dimensions(), standardDimensions);
+  console.log("PASS Pixel matches Standard control sizes");
   assert(await ui('document.fonts.check("16px Pixelify","Новая вкладка")'));
   await ui(
     '$("#new").dispatchEvent(new PointerEvent("pointerover",{bubbles:true}))',

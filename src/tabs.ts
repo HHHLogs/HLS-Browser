@@ -171,14 +171,7 @@ export class Tabs extends Workspace<Tab> {
       this.sidebarWidth,
       Math.min(this.panelWidth, width - 200),
     );
-    // Match the responsive header and toolbar in pixel.css, in CSS pixels.
-    const chromeHeight = this.pixel
-      ? Math.round(
-          Math.min(69, Math.max(45, height * 0.073)) +
-            Math.min(71, Math.max(47, height * 0.075)),
-        )
-      : 92;
-    const y = chromeHeight + (this.finding ? 36 : 0);
+    const y = 92 + (this.finding ? 36 : 0);
     view?.setBounds({
       x,
       y,
