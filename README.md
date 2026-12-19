@@ -4,7 +4,7 @@
   <img src="https://img.shields.io/badge/version-0.1.2--alpha-3989db" alt="Version">
   <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status">
   <img src="https://img.shields.io/badge/engine-Chromium-blue" alt="Engine">
-  <a href="https://t.me/HLS_Browser"><img src="https://img.shields.io/badge/Telegram-HLS%20Browser-26A5E4?logo=telegram" alt="Telegram"></a>
+  <a href="https://hhhlogs.github.io/HLS-Browser/"><img src="https://img.shields.io/badge/Website-HLS%20Browser-3989db?logo=github" alt="Official website"></a>
 </p>
 
 # HLS Browser
