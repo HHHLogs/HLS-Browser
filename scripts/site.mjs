@@ -51,8 +51,11 @@ function renderLog(markdown) {
           timeZone: "UTC",
         })
         .replace(/\s*г\.$/, "");
-      const id =
-        "v-" + date + "-" + version.toLowerCase().replace(/[^a-z0-9.-]+/g, "-");
+      // Keep previously published date anchors pointing to the original release.
+      const id = "v-" + date;
+      if (article?.date === date)
+        article.id +=
+          "-" + article.version.toLowerCase().replace(/[^a-z0-9]+/g, "-");
       article = { id, version: escape(version), date, label, groups: [] };
       releases.push(article);
       group = null;
