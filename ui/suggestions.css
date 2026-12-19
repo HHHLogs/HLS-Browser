@@ -1,0 +1,78 @@
+.address-surface,
+.address-surface body {
+  background: transparent;
+  overflow: hidden;
+  margin: 0;
+}
+.address-surface body::after {
+  display: none;
+}
+#suggestions {
+  position: fixed;
+  z-index: 25;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--blue) 25%, var(--line));
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font: var(--body) var(--font);
+  box-shadow: 0 12px 35px #0005;
+  box-sizing: border-box;
+  cursor: default;
+  user-select: none;
+  overflow: hidden;
+}
+.address-surface #suggestions {
+  inset: 0;
+  box-shadow: none;
+}
+#suggestions [role="option"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  height: 46px;
+  cursor: pointer;
+  border-radius: var(--small);
+}
+#suggestions [aria-selected="true"] {
+  background: var(--active);
+  box-shadow: inset 3px 0 var(--cyan);
+}
+#suggestions [role="option"]:hover {
+  background-color: var(--hover);
+}
+#suggestions svg {
+  width: 18px;
+  height: 18px;
+  color: var(--cyan);
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#suggestions span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+#suggestions :is(small, bdi) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.35;
+}
+#suggestions small,
+#suggestions span:last-child {
+  font-size: 12px;
+  color: var(--muted);
+}
+#suggestions small {
+  unicode-bidi: isolate;
+}
+:root[data-theme="pixel"] #suggestions {
+  border-color: var(--cyan);
+}

@@ -6,6 +6,10 @@ $("#tabs").onwheel = (e) => {
     $("#tabs").scrollLeft += e.deltaY;
   }
 };
+new ResizeObserver(() => {
+  if (!drag)
+    $("#tabs .active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}).observe($("#tabs"));
 const main = $("main");
 let state, current, drag, noticeTimer;
 function el(tag, text, cls) {
@@ -21,6 +25,7 @@ function button(text, fn, cls) {
 }
 for (const b of document.querySelectorAll("[data-action]"))
   b.onclick = () => send(b.dataset.action);
+$("#download-progress").onclick = () => send("downloads");
 const engine = $("#engine");
 engine.onchange = () => send("setting", "engine", engine.value);
 $("#bookmark").onclick = () =>
@@ -79,29 +84,22 @@ function accessories(s, t) {
     );
   $("#magnify").hidden = !!t.url;
   $("#bookmark").classList.toggle("marked", s.marked);
-  $("#bookmark").title = t.url ? tr("Закладка (Ctrl+D)") : tr("Закладки");
+  $("#bookmark").title = t.url
+    ? tr(s.marked ? "Изменить закладку" : "Закладка (Ctrl+D)")
+    : tr("Закладки");
+  $("#bookmarks-bar").hidden = !s.settings.bookmarkBar;
   document.body.classList.toggle("landing", !t.url && t.page === "home");
 }
 
 const url = $("#url");
-$("#address").onsubmit = (e) => {
-  e.preventDefault();
-  url.blur();
-  send("go", url.value);
-};
-url.onfocus = () => url.select();
-url.onblur = () => {
-  if (current)
-    setTimeout(() => {
-      if (document.activeElement !== url) url.value = current.url;
-    }, 0);
-};
-url.onkeydown = (e) => {
-  if (e.key === "Escape") {
-    url.value = current.url;
-    url.blur();
-  }
-};
+const addressBox = setupOmnibox(url);
+for (const direction of ["back", "forward"]) {
+  const control = $("#" + direction);
+  control.oncontextmenu = (e) => {
+    e.preventDefault();
+    send("trail", direction);
+  };
+}
 const needle = $("#needle");
 needle.oninput = () => {
   $("#matches").textContent = "";
@@ -110,6 +108,12 @@ needle.oninput = () => {
 $("#find").onsubmit = (e) => {
   e.preventDefault();
   send("text", needle.value, 1);
+};
+needle.onkeydown = (e) => {
+  if (e.key === "Enter" && e.shiftKey) {
+    e.preventDefault();
+    send("text", needle.value, -1);
+  }
 };
 $("#previous").onclick = () => send("text", needle.value, -1);
 $("#cancel").onclick = () => $("dialog").close();
@@ -134,7 +138,7 @@ function tabs(s, changed) {
     tab.setAttribute("role", "tab");
     tab.dataset.tabId = t.id;
     tab.setAttribute("aria-selected", String(t.id === s.active));
-    tab.title = t.title;
+    tab.title = t.group ? t.group + " · " + t.title : t.title;
     if (changed && t.id === s.active) tab.classList.add("selected-now");
     tab.draggable = true;
     tab.ondragstart = (e) => {
@@ -188,7 +192,15 @@ function tabs(s, changed) {
         ],
         [tr("Группа") + "…", () => editGroup(t)],
         [tr("Дублировать"), () => send("duplicate", t.id)],
-        [tr("Закрыть остальные"), () => send("others", t.id)],
+        ...(t.url
+          ? [[tr("Копировать адрес страницы"), () => send("copyTab", t.id)]]
+          : []),
+        ...(s.tabs.slice(s.tabs.indexOf(t) + 1).some((other) => !other.pinned)
+          ? [[tr("Закрыть вкладки справа"), () => send("right", t.id)]]
+          : []),
+        ...(s.tabs.some((other) => other.id !== t.id && !other.pinned)
+          ? [[tr("Закрыть остальные"), () => send("others", t.id)]]
+          : []),
         [tr("Закрыть вкладку"), () => send("close", t.id)],
       ]);
     };
@@ -216,7 +228,19 @@ function tabs(s, changed) {
       tab.append(badge);
     } else tab.append(glyph);
     if (t.pinned) tab.append(icon("pin"));
-    if (t.muted) tab.append(icon("volume-x"));
+    if (t.muted || t.audible) {
+      const sound = button(
+        "",
+        (e) => {
+          e.stopPropagation();
+          send("mute", t.id);
+        },
+        "sound-toggle",
+      );
+      sound.title = tr(t.muted ? "Включить звук" : "Выключить звук");
+      sound.append(icon(t.muted ? "volume-x" : "volume-2"));
+      tab.append(sound);
+    }
     if (t.group) {
       const tag = el("b", t.group, "group-tag");
       tag.title = t.group;
@@ -262,6 +286,7 @@ function render(s) {
         old.pinned !== tab.pinned ||
         old.group !== tab.group ||
         old.muted !== tab.muted ||
+        old.audible !== tab.audible ||
         old.title !== tab.title ||
         old.url !== tab.url ||
         old.loading !== tab.loading ||
@@ -308,6 +333,7 @@ function render(s) {
     (!document.hasFocus() && document.activeElement === url)
   )
     url.blur();
+  if (update || !s.settings.suggest) addressBox.hide();
   if (update) {
     clearTimeout(clockTimer);
     if (drawer.key === "studio" && (t.url || t.page !== "home"))
@@ -331,13 +357,15 @@ function render(s) {
   $("#reload").disabled = !t.url;
   paintIcon($("#reload"), t.loading ? "x" : "rotate-cw");
   $("#reload").title = t.loading ? tr("Остановить") : tr("Обновить");
+  $("#scheme").hidden = !t.url;
+  $("#scheme").disabled = !!(t.error || t.loading);
   $("#scheme").textContent = t.url
     ? t.url.startsWith("https:")
       ? "HTTPS"
       : tr("Не защищено")
     : "";
   $("#scheme").classList.toggle("warn", t.url.startsWith("http:"));
-  $("#zoom").hidden = !t.url || s.zoom === 100;
+  $("#zoom").hidden = !t.url || s.zoom === s.settings.zoom;
   $("#zoom").textContent = s.zoom + "%";
 
   $("#bookmark").textContent = s.marked ? "★" : "☆";
@@ -375,6 +403,23 @@ const siteIcons = {
 };
 let savedIcons = {};
 function siteIcon(link) {
+  const node = siteGlyph(link);
+  node.dataset.siteOrigin = new URL(link.url).origin;
+  return node;
+}
+// Patch only the glyph. The tab strip, home widgets and library retain focus
+// and scroll positions when a favicon finishes loading in the background.
+function applyIcons(origin) {
+  for (const node of document.querySelectorAll("[data-site-origin]")) {
+    const host = node.dataset.siteOrigin;
+    if (origin && origin !== host) continue;
+    if (!savedIcons[host] && node.tagName !== "IMG") continue;
+    const glyph = siteIcon({ url: host, id: "site" });
+    if (node.classList.contains("tabicon")) glyph.classList.add("tabicon");
+    node.replaceWith(glyph);
+  }
+}
+function siteGlyph(link) {
   const image = savedIcons[new URL(link.url).origin];
   if (image) {
     const img = el("img", null, "site");
@@ -578,13 +623,37 @@ function extensionRows() {
   }
   return rows;
 }
-function settings(grants) {
+function settings(grants, previous) {
   const section = el("section", null, "settings-page");
   section.append(el("h1", tr("Настройки")));
+  const query = el("input", null, "filter settings-filter");
+  query.type = "search";
+  query.placeholder = tr("Поиск по настройкам");
+  query.ariaLabel = query.placeholder;
+  query.value = previous?.querySelector(".settings-filter")?.value || "";
+  const empty = el("p", tr("Нет записей"));
+  const groups = [];
+  section.append(query, empty);
+  query.oninput = () => {
+    const terms = query.value.trim().toLowerCase().split(/\s+/);
+    let found = false;
+    for (const { heading, card, text } of groups) {
+      const match = terms.every((term) => text.includes(term));
+      heading.hidden = card.hidden = !match;
+      if (match) found = true;
+    }
+    empty.hidden = found;
+  };
   const group = (title, ...rows) => {
-    const card = el("div", null, "card");
+    const card = el("div", null, "card"),
+      heading = el("h2", title);
     card.append(...rows);
-    section.append(el("h2", title), card);
+    groups.push({
+      heading,
+      card,
+      text: [title, ...rows.map((r) => r.textContent)].join(" ").toLowerCase(),
+    });
+    section.append(heading, card);
   };
   const setting = (label, key, options) => {
     const input = el(options ? "select" : "input");
@@ -629,6 +698,7 @@ function settings(grants) {
   group(
     tr("Поисковая система"),
     setting(tr("Поиск по умолчанию"), "engine", state.engines),
+    setting(tr("Локальные подсказки в адресной строке"), "suggest"),
   );
   group(
     tr("При запуске"),
@@ -663,7 +733,22 @@ function settings(grants) {
   for (const [origin, keys] of Object.entries(grants))
     privacy.push(
       row(
-        el("span", origin + " · " + keys.join(", ")),
+        el(
+          "span",
+          origin +
+            " · " +
+            keys
+              .map((k) =>
+                tr(
+                  {
+                    notifications: "Уведомления",
+                    media: "Камера и микрофон",
+                    geolocation: "Геолокация",
+                  }[k] || k,
+                ),
+              )
+              .join(", "),
+        ),
         button(tr("Отозвать"), () => send("revoke", origin)),
       ),
     );
@@ -683,12 +768,24 @@ function settings(grants) {
       : []),
     setting("Turbo Mode", "turboMode"),
     setting(tr("Компактные списки"), "compact"),
+    setting(tr("Панель закладок"), "bookmarkBar"),
     setting(
       tr("Масштаб при загрузке страницы"),
       "zoom",
       [75, 90, 100, 110, 125, 150],
     ),
   );
+  const zooms = Object.entries(state.siteZoom);
+  if (zooms.length)
+    group(
+      tr("Масштаб сайтов"),
+      ...zooms.map(([origin, percent]) =>
+        row(
+          el("span", origin + " · " + percent + "%"),
+          button(tr("Сбросить"), () => send("forgetZoom", origin)),
+        ),
+      ),
+    );
   if (state.pixel) {
     group(tr("Пиксельные эффекты"), ...pixelOptions());
   } else nightModeSettings(group, state.settings, send, section);
@@ -702,108 +799,61 @@ function settings(grants) {
       ),
     ),
   );
-  return section;
-}
-function transfer(t) {
-  const status = {
-    progressing: tr("Загрузка"),
-    paused: tr("Пауза"),
-    completed: tr("Скачано"),
-    cancelled: tr("Отменено"),
-    interrupted: tr("Прервано"),
-  };
-  const info = el("div", t.name);
-  const size = (n) => (n / 1024).toFixed(1) + tr(" КБ");
-  info.append(
-    el(
-      "small",
-      status[t.status] +
-        " · " +
-        size(t.received) +
-        (t.total > 0 ? " / " + size(t.total) : ""),
-    ),
-  );
-  const act = (title, key) => button(title, () => send("download", t.id, key));
-  if (["progressing", "paused"].includes(t.status))
-    return row(
-      info,
-      t.status === "paused"
-        ? act(tr("Продолжить"), "resume")
-        : act(tr("Пауза"), "pause"),
-      act(tr("Отменить"), "cancel"),
-    );
-  const r = row(info);
-  if (t.status === "completed") r.append(act(tr("В папке"), "show"));
-  r.append(act(tr("Убрать"), "remove"));
-  return r;
-}
-function library(page, items) {
-  const section = el("section"),
-    card = el("div", null, "card");
-  const tools = el("div", null, "tools");
-  tools.append(
-    el(
-      "h1",
-      {
-        history: tr("История"),
-        bookmarks: tr("Закладки"),
-        downloads: tr("Загрузки"),
-      }[page],
-    ),
-  );
-  if (page === "history" && items.length)
-    tools.append(
-      button(tr("Очистить историю"), () => send("clear", "history")),
-    );
-  section.append(tools);
-  const input = el("input", null, "filter");
-  input.placeholder = tr("Поиск по списку");
-  function draw() {
-    card.replaceChildren();
-    for (const l of items) {
-      if (page === "downloads") {
-        card.append(transfer(l));
-        continue;
-      }
-      if (
-        !(l.title + " " + l.url)
-          .toLowerCase()
-          .includes(input.value.toLowerCase())
-      )
-        continue;
-      const open = button(l.title, () => send("openLink", l.url), "truncate");
-      open.append(
-        el(
-          "small",
-          (l.time
-            ? new Date(l.time).toLocaleString(document.documentElement.lang) +
-              " · "
-            : "") + new URL(l.url).hostname,
-          "truncate",
-        ),
-      );
-      open.classList.add("visit");
-      open.prepend(siteIcon(l));
-      card.append(
-        row(
-          open,
-          button(tr("Удалить"), () => send("remove", page, l.url)),
-        ),
-      );
-    }
-    if (!card.childElementCount)
-      card.append(row(el("span", tr("Нет записей"))));
-  }
-  if (page !== "downloads") {
-    section.append(input);
-    input.oninput = draw;
-  }
-  section.append(card);
-  draw();
+  query.oninput();
   return section;
 }
 const homeDrafts = {};
 listen((topic, data) => {
+  addressBox.receive(topic, data);
+  if (topic === "icons") {
+    savedIcons = data;
+    applyIcons();
+  }
+  if (topic === "icon") {
+    if (data.image) savedIcons[data.origin] = data.image;
+    else delete savedIcons[data.origin];
+    applyIcons(data.origin);
+  }
+  if (topic === "fullscreen") {
+    const strip = $("#fullscreen-strip");
+    strip.hidden = !data;
+    strip.querySelector("span").textContent = data;
+    strip.querySelector("button").textContent =
+      tr("Выйти из полноэкранного режима") + " · Esc";
+  }
+  if (topic === "transferProgress") transferProgress(data);
+  if (topic === "transfers")
+    for (const view of document.querySelectorAll(".downloads-page"))
+      view.refreshTransfers(data);
+  if (topic === "bookmarkStrip") bookmarkStrip(data);
+  if (topic === "bookmarkEditor") bookmarkEditor(data);
+  if (topic === "bookmarkError") {
+    const box = $("#bookmark-editor");
+    if (box) box.querySelector("[role=alert]").textContent = tr(data);
+  }
+  if (topic === "closeBookmark") {
+    const box = $("#bookmark-editor");
+    box?.close();
+    box?.remove();
+  }
+  if (topic === "focusFilter") {
+    const field =
+      $("#drawer[data-open] .filter") || main.querySelector(".filter");
+    field?.focus();
+    field?.select();
+  }
+  if (topic === "scrollPrivacy" || topic === "scrollAddons") {
+    const query = main.querySelector(".settings-filter");
+    if (query) {
+      query.value = "";
+      query.oninput();
+    }
+  }
+  if (topic === "scrollPrivacy") {
+    const option = main.querySelector("#setting-adblock");
+    option?.closest(".card")?.scrollIntoView({ block: "center" });
+    option?.focus({ preventScroll: true });
+  }
   if (topic === "scrollAddons")
     main
       .querySelector("[data-addon=install]")
@@ -848,14 +898,24 @@ listen((topic, data) => {
     $(".ram progress").value = (100 * data.used) / data.total;
   }
   if (topic === "escape") {
+    const filter = main.querySelector(".filter:focus");
+    if (filter) {
+      if (filter.value) {
+        filter.value = "";
+        filter.oninput();
+      } else filter.blur();
+      return;
+    }
     url.value = current.url;
     url.blur();
     $("dialog").close();
   }
   if (topic === "focus") {
+    addressBox.hide();
     url.focus();
     url.select();
   }
+  if (topic === "repeatFind") send("text", needle.value, data);
   if (topic === "find") {
     needle.focus();
     needle.select();
@@ -869,7 +929,6 @@ listen((topic, data) => {
     noticeTimer = setTimeout(() => (out.hidden = true), 3200);
   }
   if (topic === "data" && data.page === current?.page && !current.url) {
-    savedIcons = data.icons || {};
     const { page, items } = data;
     const scroll = main.scrollTop;
     if (data.home) homeData = data.home;
@@ -878,26 +937,27 @@ listen((topic, data) => {
         (node) => node.dataset.module,
       ),
     );
-    const field = main.querySelector("input:focus,textarea:focus");
-    const selector = field?.matches("textarea")
-      ? "textarea"
-      : field?.closest(".search")
-        ? ".search input"
-        : field?.closest(".home-card")
-          ? ".home-card form input"
-          : ".filter";
+    const field = main.querySelector("input:focus,textarea:focus,select:focus");
+    const selector = field?.id
+      ? "#" + CSS.escape(field.id)
+      : field?.matches("textarea")
+        ? "textarea"
+        : field?.closest(".search")
+          ? ".search input"
+          : field?.closest(".home-card")
+            ? ".home-card form input"
+            : ".filter";
     const draft = field?.value;
     const oldGrid = main.querySelector(".modules")?.scrollTop;
     main.replaceChildren(
       page === "home"
         ? home(items)
         : page === "settings"
-          ? settings(items)
-          : library(page, items),
+          ? settings(items, main)
+          : library(page, items, main),
     );
     if (page === "home") {
-      if (drawer.key === "studio")
-        drawer.render({ key: "studio", icons: savedIcons });
+      if (drawer.key === "studio") drawer.render({ key: "studio" });
       editLayout(drawer.key === "studio");
       renderClock();
       pixels.sync();
@@ -930,9 +990,15 @@ listen((topic, data) => {
     if (field && selector !== ".home-card form input") {
       const replacement = main.querySelector(selector);
       if (replacement) {
-        replacement.value = draft;
-        if (selector === ".filter") replacement.oninput();
+        // Setting controls have just been rendered from the current profile.
+        // Never put their value (e.g. "on") into the list's search field.
+        if (!field.id && !field.matches("select")) replacement.value = draft;
         replacement.focus({ preventScroll: true });
+        if (field.selectionStart != null && replacement.selectionStart != null)
+          replacement.setSelectionRange(
+            field.selectionStart,
+            field.selectionEnd,
+          );
       }
     }
     main.scrollTop = scroll;

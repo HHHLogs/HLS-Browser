@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>История изменений — HLS Browser</title>
+    <link rel="icon" href="app.png" />
+    <link rel="stylesheet" href="style.css?v={{build}}" />
+  </head>
+  <body class="log">
+    <header>
+      <nav>
+        <a class="brand" href="./"
+          ><img src="app.png" width="34" height="34" alt="" />HLS Browser</a
+        >
+        <a class="action" href="./">Скачать<span> для Windows</span> ↓</a>
+      </nav>
+    </header>
+    <main>
+      <h1>История изменений</h1>
+      <div class="timeline">
+        <aside aria-label="Сборки по дате">{{dates}}</aside>
+        <div>{{entries}}</div>
+      </div>
+      <footer>
+        <a href="./">← На главную</a
+        ><a href="{{repo}}/blob/{{revision}}/CHANGELOG.md"
+          >CHANGELOG.md на GitHub ↗</a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

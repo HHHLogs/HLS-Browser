@@ -5,7 +5,7 @@ import { nightDefaults, readNightSetting } from "./night";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { engines, web } from "./navigation";
 import { pageTitle, type Link } from "./library";
-import type { Transfer } from "./downloads";
+import { active, type Transfer } from "./transfer";
 export type Language = "ru" | "en";
 export function systemLanguage(locale: string): Language {
   return /^ru(?:[-_]|$)/i.test(locale) ? "ru" : "en";
@@ -17,6 +17,8 @@ export const defaults = {
   language: "ru" as Language,
   theme: "dark" as "dark" | "light",
   saveHistory: true,
+  suggest: true,
+  bookmarkBar: false,
   engine: "Google" as keyof typeof engines,
   restore: true,
   home: true,
@@ -63,6 +65,8 @@ export function change(settings: Settings, key: string, value: unknown) {
     typeof value === "boolean" &&
     (key === "saveHistory" ||
       key === "home" ||
+      key === "suggest" ||
+      key === "bookmarkBar" ||
       key === "restore" ||
       key === "ask" ||
       key === "compact" ||
@@ -99,6 +103,7 @@ export class Profile {
   pixelShortcuts = this.shortcuts.map((link) => ({ ...link }));
   transfers: Transfer[] = [];
   grants: Record<string, string[]> = {};
+  siteZoom: Record<string, number> = {};
   windows: (SavedSpace & { pixel?: SavedSpace; inPixel?: boolean })[] = [];
   private pending = Promise.resolve();
   private timer?: NodeJS.Timeout;
@@ -135,11 +140,23 @@ export class Profile {
       this.icons = data.icons || {};
       this.windows = data.windows;
       this.grants = data.grants;
+      for (const [origin, percent] of Object.entries(data.siteZoom ?? {}).slice(
+        -300,
+      )) {
+        if (
+          web(origin) &&
+          origin === new URL(origin).origin &&
+          typeof percent === "number" &&
+          Number.isInteger(percent) &&
+          percent >= 50 &&
+          percent <= 300
+        )
+          this.siteZoom[origin] = percent;
+      }
       this.transfers = data.transfers.map((t: Transfer) => ({
         ...t,
-        status: ["progressing", "paused"].includes(t.status)
-          ? "interrupted"
-          : t.status,
+        speed: undefined,
+        status: active(t) ? "interrupted" : t.status,
       }));
     } catch (e: any) {
       if (e.code !== "ENOENT") throw e;
@@ -168,6 +185,7 @@ export class Profile {
       const data = JSON.stringify({
         welcomeStep: this.welcomeStep,
         addons: this.addons,
+        siteZoom: this.siteZoom,
         icons: this.icons,
         studio: this.studio,
         pixelStudio: this.pixelStudio,

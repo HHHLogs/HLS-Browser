@@ -2,12 +2,16 @@ import { session, app } from "electron";
 import { randomUUID } from "node:crypto";
 import { Downloads } from "./downloads";
 import { Profile } from "./settings";
-import { allowed } from "./permissions";
+import { allowed, fullscreenOrigin } from "./permissions";
 
 export class Context {
   readonly session;
   readonly downloads;
-  listeners = new Set<(page?: string) => void>();
+  fullscreen = new WeakMap<
+    Electron.WebContents,
+    (origin: string) => Promise<boolean>
+  >();
+  listeners = new Set<(page?: string, origin?: string) => void>();
   constructor(
     readonly profile: Profile,
     readonly incognito = false,
@@ -18,12 +22,24 @@ export class Context {
     s.setPermissionCheckHandler((wc, p, url) =>
       allowed(profile.grants, url, p, wc?.getURL()),
     );
-    s.setPermissionRequestHandler((wc, p, cb, d) =>
+    s.setPermissionRequestHandler((wc, p, cb, d) => {
+      if (!wc || wc.isDestroyed()) return cb(false);
+      if (p === "fullscreen") {
+        const prompt = this.fullscreen.get(wc);
+        const origin = fullscreenOrigin(
+          d.requestingUrl,
+          wc.getURL(),
+          d.isMainFrame,
+        );
+        if (!origin || !prompt) return cb(false);
+        void prompt(origin).then(cb, () => cb(false));
+        return;
+      }
       cb(
         d.isMainFrame &&
           allowed(profile.grants, d.requestingUrl, p, wc.getURL()),
-      ),
-    );
+      );
+    });
     const adHosts = [
       "doubleclick.net",
       "googlesyndication.com",
@@ -45,9 +61,9 @@ export class Context {
     s.setDownloadPath(app.getPath("downloads"));
     this.downloads = new Downloads(s, profile, () => this.update("downloads"));
   }
-  update(page?: string) {
+  update(page?: string, origin?: string) {
     this.profile.schedule();
-    for (const fn of this.listeners) fn(page);
+    for (const fn of this.listeners) fn(page, origin);
   }
   dispose() {
     if (this.incognito) {

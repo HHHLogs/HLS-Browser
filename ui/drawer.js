@@ -158,7 +158,6 @@ function createDrawer(send) {
     key = requested = data.key;
     editLayout(key === "studio");
     if (key) {
-      savedIcons = data.icons || {};
       host.hidden = false;
       host.dataset.open = key;
       host.classList.toggle("studio", key === "studio");
@@ -169,20 +168,21 @@ function createDrawer(send) {
       const focused = filter && document.activeElement === filter;
       const section =
         key === "settings"
-          ? settings(data.items)
+          ? settings(data.items, changed ? null : body)
           : key === "studio"
             ? studioControls()
             : key === "extensions"
               ? extensions()
               : key === "overview"
                 ? overview()
-                : library(key, data.items);
+                : library(key, data.items, changed ? null : body);
       body.replaceChildren(section);
       if (!changed && filter && section.querySelector(".filter")) {
         const input = section.querySelector(".filter");
-        input.value = filter.value;
-        input.oninput();
-        if (focused) input.focus();
+        if (focused) {
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(filter.selectionStart, filter.selectionEnd);
+        }
       }
       body.scrollTop = changed ? 0 : scroll;
       if (changed) {

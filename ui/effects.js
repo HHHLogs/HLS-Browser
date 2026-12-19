@@ -154,15 +154,24 @@ function hlsDialog({ message, confirm }) {
   const heading = el("h2", message);
   heading.id = "confirm-message";
   const actions = el("div", null, "tools");
+  // Send the decision in the same event as dismissal. Waiting for the
+  // asynchronous close event could swallow the next keyboard shortcut.
+  function finish(ok) {
+    if (!modal.isConnected) return;
+    modal.close();
+    modal.remove();
+    send("answer", ok);
+  }
   if (confirm !== "OK")
-    actions.append(button(tr("Отмена"), () => modal.close()));
-  actions.append(button(confirm, () => modal.close("yes"), "primary"));
+    actions.append(button(tr("Отмена"), () => finish(false)));
+  actions.append(button(confirm, () => finish(true), "primary"));
   modal.append(icon("shield-check"), heading, actions);
   document.body.append(modal);
-  modal.onclose = () => {
-    modal.remove();
-    send("answer", modal.returnValue === "yes");
+  modal.oncancel = (e) => {
+    e.preventDefault();
+    finish(false);
   };
+  modal.onclose = () => finish(false);
   modal.showModal();
   actions.firstChild.focus();
 }

@@ -2,9 +2,10 @@ import {
   BrowserWindow,
   Menu,
   WebContentsView,
-  clipboard,
   type WebContents,
 } from "electron";
+import { zoomFor } from "./zoom";
+import { trail, type Trail } from "./trail";
 import { Workspace } from "./workspace";
 import { favicon, pageTitle, remember } from "./library";
 import { web } from "./navigation";
@@ -31,6 +32,13 @@ type Tab = TabOptions & {
   title: string;
   error: string;
   view?: WebContentsView;
+  firstPage?: Page;
+  opener?: number;
+  resume?: { direction: "back" | "forward"; trail: Trail };
+};
+type Closed = Omit<Tab, "view" | "error"> & {
+  index: number;
+  trail?: Trail;
 };
 const SIDEBAR_WIDTH = 64;
 export class Tabs extends Workspace<Tab> {
@@ -97,9 +105,40 @@ export class Tabs extends Workspace<Tab> {
     this.changed();
   }
   private shown?: WebContentsView;
-  private closed: string[] = [];
+  private closed: Closed[] = [];
+  private snapshotTab(t: Tab): Closed {
+    const { id, url, title, page, pinned, muted, group, firstPage, resume } = t;
+    const history = t.view?.webContents.navigationHistory;
+    return {
+      id,
+      url,
+      title,
+      page,
+      pinned,
+      muted,
+      group,
+      firstPage,
+      resume,
+      index: this.items.indexOf(t),
+      trail:
+        history && !t.error && t.view?.webContents.getURL() === url
+          ? trail(history)
+          : undefined,
+    };
+  }
+  clearClosed() {
+    this.closed = [];
+    for (const t of this.items) t.resume = undefined;
+  }
+  recentlyClosed() {
+    return this.closed.map(({ id, url, title, page }) => ({
+      id,
+      title: url ? title : this.ctx.profile.translate(pages[page]),
+    }));
+  }
   finding = false;
   covered = false;
+  fullscreenInset?: number;
   panelWidth = 0;
   private sidebarWidth: number;
   setSidebarWidth(width: number) {
@@ -130,6 +169,7 @@ export class Tabs extends Workspace<Tab> {
   add(url = "", page: Page = "home", select = true) {
     const t: Tab = {
       id: this.pixel ? -++this.seq : ++this.seq,
+      opener: select ? this.active?.id : undefined,
       pinned: false,
       group: "",
       muted: false,
@@ -144,7 +184,7 @@ export class Tabs extends Workspace<Tab> {
     return t;
   }
   select(t: Tab) {
-    if (!t) return;
+    if (!t || !this.items.includes(t)) return;
     this.find(false);
     this.active = t;
     if (!this.visible) {
@@ -167,11 +207,15 @@ export class Tabs extends Workspace<Tab> {
     }
     const [width, height] = this.win.getContentSize();
     view?.setVisible(!this.covered);
-    const x = Math.max(
-      this.sidebarWidth,
-      Math.min(this.panelWidth, width - 200),
-    );
-    const y = 92 + (this.finding ? 36 : 0);
+    const x =
+      this.fullscreenInset !== undefined
+        ? 0
+        : Math.max(this.sidebarWidth, Math.min(this.panelWidth, width - 200));
+    const y =
+      this.fullscreenInset ??
+      92 +
+        (this.ctx.profile.settings.bookmarkBar ? 32 : 0) +
+        (this.finding ? 36 : 0);
     view?.setBounds({
       x,
       y,
@@ -180,21 +224,52 @@ export class Tabs extends Workspace<Tab> {
     });
   }
   close(t: Tab) {
-    if (!t) return;
-    this.closed.unshift(t.url);
+    const index = this.items.indexOf(t);
+    if (index < 0) return;
+    this.closed.unshift(this.snapshotTab(t));
     this.closed.length = Math.min(20, this.closed.length);
-    const i = this.items.indexOf(t);
-    this.items.splice(i, 1);
+    this.items.splice(index, 1);
     if (this.active === t) {
       if (this.items.length)
-        this.select(this.items[Math.min(i, this.items.length - 1)]);
+        this.select(
+          this.items.find((item) => item.id === t.opener) ??
+            this.items[Math.min(index, this.items.length - 1)],
+        );
       else this.add();
     }
     this.dispose(t);
     this.changed();
   }
-  reopen() {
-    if (this.closed.length) this.add(this.closed.shift());
+  private restoreTab(record: Closed, duplicate = false) {
+    const { url, page, title, group, muted, firstPage, resume, trail, index } =
+      record;
+    const pinned = !duplicate && record.pinned;
+    const pinCount = this.items.filter((t) => t.pinned).length;
+    const t = this.add(url, page, false);
+    this.items.pop();
+    const position = pinned
+      ? Math.min(index, pinCount)
+      : Math.max(index + Number(duplicate), pinCount);
+    this.items.splice(position, 0, t);
+    Object.assign(t, { pinned, group, muted, title, firstPage, resume });
+    if (url && trail && trail.entries.length > 1) this.load(t, url, trail);
+    this.select(t);
+  }
+  reopen(id?: number) {
+    const index =
+      id === undefined ? 0 : this.closed.findIndex((t) => t.id === id);
+    if (this.closed[index]) this.restoreTab(this.closed.splice(index, 1)[0]);
+  }
+  duplicate(t: Tab) {
+    this.restoreTab(this.snapshotTab(t), true);
+  }
+  candidates(t: Tab, side: "others" | "right") {
+    const index = this.items.indexOf(t);
+    if (index < 0) return [];
+    return this.items.filter(
+      (other, i) =>
+        !other.pinned && other !== t && (side === "others" || i > index),
+    );
   }
   dispose(t: Tab) {
     const view = t.view;
@@ -206,23 +281,73 @@ export class Tabs extends Workspace<Tab> {
     if (view && !view.webContents.isDestroyed())
       view.webContents.close({ waitForBeforeUnload: false });
   }
-  home() {
+  private internal(page: Page, direction: "back" | "forward") {
     this.find(false);
     const t = this.active;
+    const saved = t.view && trail(t.view.webContents.navigationHistory);
+    if (saved) t.resume = { direction, trail: saved };
     this.dispose(t);
-    Object.assign(t, { page: "home", url: "", title: pages.home, error: "" });
+    Object.assign(t, { page, url: "", title: pages[page], error: "" });
     this.win.webContents.focus();
     this.changed();
   }
-  load(t: Tab, url: string) {
+  home() {
+    if (this.active.url || this.active.page !== "home")
+      this.internal("home", "back");
+  }
+  navigate(direction: "back" | "forward") {
+    const t = this.active,
+      h = this.current?.navigationHistory;
+    if (direction === "back" && h?.canGoBack()) return h.goBack();
+    if (direction === "forward" && h?.canGoForward()) return h.goForward();
+    if (t.resume?.direction === direction) {
+      const saved = t.resume.trail;
+      return this.load(t, saved.entries[saved.index].url, saved);
+    }
+    if (t.url && direction === "back" && t.firstPage)
+      this.internal(t.firstPage, "forward");
+  }
+  historyMenu(direction: "back" | "forward") {
+    const h = this.current?.navigationHistory;
+    if (!h) return this.navigate(direction);
+    const delta = direction === "back" ? -1 : 1;
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    for (
+      let i = h.getActiveIndex() + delta;
+      i >= 0 && i < h.length() && items.length < 15;
+      i += delta
+    ) {
+      const entry = h.getEntryAtIndex(i);
+      if (!entry || !web(entry.url)) continue;
+      const { url, title } = entry;
+      items.push({
+        label: pageTitle(url, title).slice(0, 80).replaceAll("&", "&&"),
+        click: () => {
+          if (
+            this.current?.navigationHistory === h &&
+            h.getEntryAtIndex(i)?.url === url
+          )
+            h.goToIndex(i);
+        },
+      });
+    }
+    if (!items.length) return this.navigate(direction);
+    Menu.buildFromTemplate(items).popup({ window: this.win });
+  }
+  load(t: Tab, url: string, saved?: Trail) {
     if (!web(url)) return;
+    if (!t.url && !saved) t.firstPage = t.page;
+    t.resume = undefined;
     if (t.view?.webContents.isCrashed()) this.dispose(t);
     if (!t.view) t.view = this.create(t);
     t.error = "";
     t.url = url;
     t.title = url;
     const w = t.view.webContents;
-    void w.loadURL(url).catch((e) => {
+    const navigation = saved
+      ? w.navigationHistory.restore(saved)
+      : w.loadURL(url);
+    void navigation.catch((e) => {
       if (t.view?.webContents !== w || t.url !== url || t.error) return;
       if (e.code === "ERR_ABORTED") {
         if (web(w.getURL())) {
@@ -243,10 +368,23 @@ export class Tabs extends Workspace<Tab> {
     if (t === this.active) this.layout();
     this.changed();
   }
+  syncZoom() {
+    for (const t of this.items) {
+      const guest = t.view?.webContents;
+      if (
+        guest &&
+        !guest.isDestroyed() &&
+        !guest.isCrashed() &&
+        web(guest.getURL())
+      )
+        guest.zoomFactor = zoomFor(this.ctx.profile, guest.getURL()) / 100;
+    }
+  }
   create(t: Tab) {
     const view = new WebContentsView({
       webPreferences: {
         session: this.ctx.session,
+        zoomMode: "isolated",
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -272,6 +410,7 @@ export class Tabs extends Workspace<Tab> {
     w.on("will-redirect", (e) => {
       if (e.isMainFrame && !web(e.url)) e.preventDefault();
     });
+    w.on("audio-state-changed", sync);
     w.on("did-start-loading", sync);
     w.on("did-stop-loading", () => {
       // A cancelled navigation or attachment may leave the old document visible.
@@ -311,8 +450,11 @@ export class Tabs extends Workspace<Tab> {
           if (!image || !valid() || !wanted()) return;
           profile.icons[origin] = image;
           const keys = Object.keys(profile.icons);
-          if (keys.length > 128) delete profile.icons[keys[0]];
-          this.ctx.update("history");
+          if (keys.length > 128) {
+            delete profile.icons[keys[0]];
+            this.ctx.update("icon", keys[0]);
+          }
+          this.ctx.update("icon", origin);
         })
         .catch(() => {});
     });
@@ -334,12 +476,13 @@ export class Tabs extends Workspace<Tab> {
           title: pageTitle(url, t.title),
           time: Date.now(),
         });
+        this.ctx.update("history");
       }
       if (t === this.active) this.layout();
       sync();
     };
     w.on("did-navigate", (_, url) => {
-      w.setZoomFactor(this.ctx.profile.settings.zoom / 100);
+      if (valid()) w.setZoomFactor(zoomFor(this.ctx.profile, url) / 100);
       visited(url);
     });
     w.on("did-navigate-in-page", (_, url, main) => {
@@ -374,57 +517,6 @@ export class Tabs extends Workspace<Tab> {
           r.activeMatchOrdinal + " / " + r.matches,
         );
     });
-    w.on("context-menu", (_, p) => {
-      const h = w.navigationHistory;
-      const menu: Electron.MenuItemConstructorOptions[] = [
-        {
-          label: this.ctx.profile.translate("Назад"),
-          enabled: h.canGoBack(),
-          click: () => h.goBack(),
-        },
-        {
-          label: this.ctx.profile.translate("Вперёд"),
-          enabled: h.canGoForward(),
-          click: () => h.goForward(),
-        },
-        {
-          label: this.ctx.profile.translate("Обновить"),
-          click: () => w.reload(),
-        },
-      ];
-      if (web(p.linkURL))
-        menu.push(
-          {
-            label: this.ctx.profile.translate("Открыть в новой вкладке"),
-            click: () => this.add(p.linkURL),
-          },
-          {
-            label: this.ctx.profile.translate("Копировать ссылку"),
-            click: () => clipboard.writeText(p.linkURL),
-          },
-        );
-      if (p.selectionText)
-        menu.push({
-          label: this.ctx.profile.translate("Копировать"),
-          click: () => w.copy(),
-        });
-      if (p.isEditable)
-        menu.push(
-          {
-            label: this.ctx.profile.translate("Вырезать"),
-            click: () => w.cut(),
-          },
-          {
-            label: this.ctx.profile.translate("Вставить"),
-            click: () => w.paste(),
-          },
-        );
-      menu.push({
-        label: this.ctx.profile.translate("Выделить всё"),
-        click: () => w.selectAll(),
-      });
-      Menu.buildFromTemplate(menu).popup({ window: this.win });
-    });
     return view;
   }
   find(show: boolean) {
@@ -438,8 +530,11 @@ export class Tabs extends Workspace<Tab> {
       h = w?.navigationHistory;
     return {
       active: this.active.id,
-      back: h?.canGoBack(),
-      forward: h?.canGoForward(),
+      back:
+        h?.canGoBack() ||
+        !!(this.active.url && this.active.firstPage) ||
+        this.active.resume?.direction === "back",
+      forward: h?.canGoForward() || this.active.resume?.direction === "forward",
       zoom: Math.round((w?.zoomFactor || 1) * 100),
       finding: this.finding,
       tabs: this.items.map(
@@ -453,6 +548,7 @@ export class Tabs extends Workspace<Tab> {
           title: url ? title : this.ctx.profile.translate(pages[page]),
           error: this.ctx.profile.translate(error),
           loading: view?.webContents.isLoadingMainFrame(),
+          audible: view?.webContents.isCurrentlyAudible() ?? false,
         }),
       ),
     };

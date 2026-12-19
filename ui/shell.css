@@ -13,6 +13,7 @@ header .logo {
   padding: 0 6px 2px 10px;
   gap: 7px;
   flex-basis: 205px;
+  container: tab / inline-size;
   font-size: 13px;
 }
 .tab button,
@@ -604,4 +605,206 @@ dialog:not(#welcome)::backdrop {
 }
 #drawer .studio-controls .row {
   flex-wrap: nowrap;
+}
+
+.tab .sound-toggle {
+  width: 23px;
+  height: 23px;
+  padding: 3px;
+  color: var(--blue);
+}
+.tab .sound-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+
+#bookmarks-bar {
+  flex: 0 0 32px;
+  min-height: 32px;
+  padding: 0 12px 0 var(--rail);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: var(--hairline);
+  background: var(--panel);
+}
+:root[data-theme="pixel"] #bookmarks-bar {
+  padding-left: 10px;
+}
+#bookmarks-bar:not([hidden]) ~ #drawer {
+  top: calc(var(--top) + var(--toolbar) + 36px);
+}
+.bookmark-scroll {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.bookmark-scroll small {
+  margin-left: 8px;
+}
+#bookmarks-bar button,
+.new-bookmark {
+  flex: none;
+  gap: 7px;
+  font-size: 13px;
+  padding: 5px 8px;
+}
+#bookmarks-bar button span {
+  max-width: 155px;
+}
+#bookmarks-bar > button,
+.new-bookmark {
+  color: var(--blue);
+}
+#bookmarks-bar :is(svg, img, .site),
+.new-bookmark svg,
+.library-filters svg,
+.row:has(.visit) > button:not(.visit) svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  object-fit: contain;
+}
+.library-filters {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  align-items: center;
+}
+.library-filters .filter {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.bookmark-folders {
+  max-width: 42%;
+  padding: 7px;
+  border-radius: var(--small);
+  border: var(--hairline);
+  background: var(--field);
+}
+.library-filters button,
+.row:has(.visit) > button:not(.visit) {
+  flex: none;
+  padding: 7px;
+}
+.row:has(.visit) {
+  gap: 6px;
+}
+.row:has(.visit) .visit {
+  min-width: 0;
+}
+#bookmark-editor .tools {
+  justify-content: flex-end;
+  gap: 8px;
+}
+#bookmark-editor .tools button:first-child:nth-last-child(3) {
+  margin-right: auto;
+}
+#bookmark-editor [role="alert"]:not(:empty) {
+  margin-bottom: 14px;
+  color: var(--blue);
+}
+
+#download-progress {
+  position: relative;
+  color: var(--blue);
+}
+#download-progress progress {
+  position: absolute;
+  bottom: 1px;
+  inset-inline: 5px;
+  width: calc(100% - 10px);
+  height: 3px;
+}
+.transfer-info {
+  line-height: 1.35;
+}
+.transfer-info strong {
+  font-weight: 550;
+  unicode-bidi: isolate;
+}
+.transfer-info progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin-block: 8px;
+}
+.transfer-info .transfer-stats {
+  color: var(--blue);
+}
+.downloads-page .row {
+  gap: 6px;
+}
+.downloads-page .row button {
+  padding-inline: 9px;
+}
+.downloads-page progress,
+#download-progress progress {
+  accent-color: var(--cyan);
+}
+#scheme {
+  width: auto;
+  height: 25px;
+  padding: 0 6px;
+  white-space: nowrap;
+  flex: none;
+  font-size: 12px;
+}
+#confirm-message {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.tab:has(.group-tag, .sound-toggle) {
+  gap: 4px;
+  padding-inline: 8px 4px;
+}
+.tab:has(.sound-toggle) {
+  min-width: 142px;
+}
+.tab button:last-child {
+  width: 24px;
+}
+@container tab (width < 144px) {
+  .tab .group-tag {
+    width: 7px;
+    height: 7px;
+    font-size: 0;
+    color: transparent;
+    background: var(--cyan);
+    flex: none;
+  }
+}
+
+#fullscreen-strip {
+  position: fixed;
+  z-index: 90;
+  inset: 0 0 auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  height: 36px;
+  background: var(--panel);
+  border-bottom: var(--hairline);
+  font-size: 13px;
+  padding-inline: 16px;
+  app-region: no-drag;
+}
+#fullscreen-strip button {
+  color: var(--blue);
+  flex: none;
+}
+.batch-count {
+  margin-bottom: 18px;
+}
+.settings-page .settings-filter {
+  margin-bottom: 0;
+}
+.settings-filter + p {
+  margin-block: 16px;
 }

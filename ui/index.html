@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="night.css" />
     <link rel="stylesheet" href="shell.css" />
     <link rel="stylesheet" href="pixel.css" />
+    <link rel="stylesheet" href="suggestions.css" />
   </head>
   <body class="booting">
     <header>
@@ -84,9 +85,20 @@
       <button data-action="reload" id="reload" title="Обновить"></button>
       <form id="address">
         <span data-icon="search" id="magnify"></span>
-        <small id="scheme"></small>
+        <button
+          id="scheme"
+          type="button"
+          data-action="siteInfo"
+          title="Информация о сайте"
+          aria-haspopup="menu"
+          hidden
+        ></button>
         <input
           id="url"
+          role="combobox"
+          aria-controls="suggestions"
+          aria-expanded="false"
+          aria-autocomplete="list"
           spellcheck="false"
           autocomplete="off"
           placeholder="Введите запрос или адрес"
@@ -111,6 +123,7 @@
         data-action="addonMenu"
         title="Расширения"
       ></button>
+      <button id="download-progress" hidden aria-label="Загрузки"></button>
       <button id="bookmark" title="Закладка (Ctrl+D)"></button>
       <button
         data-action="menu"
@@ -118,6 +131,13 @@
         title="Главное меню"
       ></button>
     </nav>
+    <div
+      id="bookmarks-bar"
+      role="toolbar"
+      aria-label="Панель закладок"
+      hidden
+    ></div>
+    <div id="suggestions" role="listbox" hidden></div>
     <aside id="island" aria-label="Боковая панель">
       <svg
         class="island-surface"
@@ -215,6 +235,10 @@
     </dialog>
     <div id="popup" popover></div>
     <output hidden></output>
+    <div id="fullscreen-strip" hidden>
+      <span class="truncate"></span
+      ><button data-action="exitFullscreen"></button>
+    </div>
     <dialog id="welcome" aria-labelledby="welcome-title">
       <div class="welcome-bar">
         <div class="welcome-brand">
@@ -250,6 +274,10 @@
     <script src="drawer.js"></script>
     <script src="studio.js"></script>
     <script src="pixel.js"></script>
+    <script src="suggestions.js"></script>
+    <script src="omnibox.js"></script>
+    <script src="downloads.js"></script>
+    <script src="bookmarks.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

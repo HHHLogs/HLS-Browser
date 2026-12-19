@@ -28,3 +28,4 @@ run("tests/smoke.cjs", ["browse", "restart"]);
 run("tests/studio.cjs", ["studio", "restore"]);
 run("tests/pixel.cjs", ["pixel", "pixelReduced"]);
 run("tests/extensions.cjs", ["install", "disabled", "restore", "removed"]);
+run("tests/everyday.cjs", ["daily", "dailyRestart"]);

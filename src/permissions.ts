@@ -14,3 +14,15 @@ export function allowed(
     !!grants[origin]?.includes(permission)
   );
 }
+
+// A one-shot prompt is only offered to the active, top-level secure document.
+// Plain local loopback is a Chromium trustworthy origin used by offline apps.
+export function fullscreenOrigin(request: string, top: string, main: boolean) {
+  if (!main || !web(request) || !web(top)) return "";
+  const url = new URL(request);
+  if (url.origin !== new URL(top).origin) return "";
+  return url.protocol === "https:" ||
+    ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)
+    ? url.origin
+    : "";
+}

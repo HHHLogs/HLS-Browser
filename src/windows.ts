@@ -1,9 +1,17 @@
+import { shortcut } from "./shortcuts";
+import { suggestions, type Suggestion } from "./suggestions";
+import { SuggestionView } from "./suggestion-view";
+import { clearSiteData } from "./site-data";
+import { changeZoom } from "./zoom";
+import { exportPage, pageMenu } from "./page-actions";
+import { Fullscreen } from "./fullscreen";
 import { ExtensionManager } from "./extensions";
 import { defaultHome, changeHome } from "./home";
 import {
   app,
   BrowserWindow,
   dialog,
+  clipboard,
   ipcMain,
   powerMonitor,
   Menu,
@@ -17,7 +25,15 @@ import { permissions } from "./permissions";
 import { Tabs } from "./tabs";
 import { requestDefaultBrowser } from "./default-browser";
 import { change, Profile, systemLanguage } from "./settings";
-import { toggle, remember } from "./library";
+import { type Link, remember } from "./library";
+import {
+  unbookmarkedTabs,
+  saveFolder,
+  bookmarkStrip,
+  folders,
+  removeBookmark,
+  saveBookmark,
+} from "./bookmarks";
 
 import { NightModeController, nightDefaults } from "./night";
 let addons: ExtensionManager;
@@ -127,6 +143,16 @@ export class Browser {
       navigateOnDragDrop: false,
     },
   });
+  private fullscreen = new Fullscreen(this.win, (origin) =>
+    this.send("fullscreen", origin),
+  );
+  private addressList = new SuggestionView(this.win);
+  private choices?: { token: number; rows: Suggestion[]; tab: number };
+  private dismissSuggestions() {
+    this.addressList.hide();
+    if (this.choices) this.send("dismissSuggestions");
+    this.choices = undefined;
+  }
   tabs: Tabs;
   private standard: Tabs;
   private pixel: Tabs;
@@ -144,6 +170,7 @@ export class Browser {
   // Only the active set may attach native child views. Inactive sets
   // retain their actual Chromium documents and navigation stacks.
   private switchSpace(animated: boolean) {
+    this.dismissSuggestions();
     this.panel = "";
     this.tabs.suspend();
     this.tabs = this.inPixel ? this.standard : this.pixel;
@@ -157,6 +184,10 @@ export class Browser {
     snapshot();
   }
   private panel = "";
+  private settingsTarget?: {
+    tab: number;
+    topic: "scrollAddons" | "scrollPrivacy";
+  };
   private resumePage = false;
   private panelData() {
     const p = this.ctx.profile;
@@ -165,16 +196,73 @@ export class Browser {
       key === "settings"
         ? p.grants
         : key === "downloads"
-          ? p.transfers
+          ? this.ctx.downloads.list()
           : key === "bookmarks" || key === "history"
             ? p[key]
             : [];
-    this.send("panelData", { key, items, icons: p.icons });
+    this.send("panelData", { key, items });
+  }
+  private editing?: { original?: Link; batch?: Link[] };
+  private editBookmark(original?: Link, batch?: Link[]) {
+    this.dismissSuggestions();
+    this.editing = { original, batch };
+    this.tabs.covered = true;
+    this.tabs.layout();
+    this.win.webContents.focus();
+    this.send("bookmarkEditor", {
+      original,
+      count: batch?.length,
+      folders: folders(this.ctx.profile.bookmarks),
+    });
+  }
+  private finishBookmark() {
+    this.editing = undefined;
+    this.send("closeBookmark");
+    this.tabs.covered = false;
+    this.tabs.layout();
+  }
+  private bookmarkMenu(link: Link) {
+    const commands = [
+      ["Открыть в новой вкладке", "openLink"],
+      ["Открыть в фоновой вкладке", "openBackground"],
+      ["Открыть в новом окне", "openWindow"],
+      ["Открыть в приватном окне", "openPrivate"],
+      ["Копировать ссылку", "copyUrl"],
+      ["Изменить закладку", "editBookmark"],
+    ];
+    Menu.buildFromTemplate(
+      commands.map(([label, action]) => ({
+        label: this.tr(label),
+        click: () => this.run(action, link.url),
+      })),
+    ).popup({ window: this.win });
+  }
+  private folderMenu(folder: string) {
+    const links = this.ctx.profile.bookmarks.filter((l) => l.folder === folder);
+    if (!links.length) return;
+    const items: Electron.MenuItemConstructorOptions[] = links
+      .slice(0, 100)
+      .map((link) => ({
+        label: link.title.slice(0, 90).replaceAll("&", "&&"),
+        click: () => this.run("go", link.url),
+      }));
+    items.push(
+      { type: "separator" },
+      {
+        label:
+          this.tr("Открыть все в новых вкладках") + " (" + links.length + ")",
+        click: () => this.run("openFolder", folder),
+      },
+      { label: this.tr("Все закладки"), click: () => this.run("bookmarks") },
+    );
+    Menu.buildFromTemplate(items).popup({ window: this.win });
   }
   private confirmedClose = false;
   private pendingDialog?: (accepted: boolean) => void;
   private ask(message: string, confirm = "Удалить") {
-    if (this.pendingDialog) return Promise.resolve(false);
+    if (this.pendingDialog || this.editing) return Promise.resolve(false);
+    this.fullscreen.stop();
+    this.dismissSuggestions();
     this.tabs.covered = true;
     this.tabs.layout();
     this.win.webContents.focus();
@@ -271,31 +359,47 @@ export class Browser {
           { role: "selectAll" },
         ]).popup({ window: win });
     });
+    w.on("did-finish-load", () => this.send("icons", ctx.profile.icons));
     w.on("render-process-gone", () => {
+      this.addressList.dispose();
       this.pendingDialog?.(false);
+      this.editing = undefined;
       if (!win.isDestroyed() && !exiting) w.reload();
     });
-    win.on("resize", () => this.tabs.layout());
+    win.on("resize", () => {
+      this.dismissSuggestions();
+      this.tabs.layout();
+    });
+    win.on("blur", () => this.dismissSuggestions());
+    win.on("closed", () => this.addressList.dispose());
     win.on("maximize", () => this.render());
     win.on("unmaximize", () => this.render());
     win.on("close", (event) => {
+      const hasTransfers =
+        ctx.listeners.size === 1 && ctx.downloads.summary.count > 0;
       if (
         !exiting &&
         !this.confirmedClose &&
-        this.standard.items.length + this.pixel.items.length > 1 &&
+        (hasTransfers ||
+          this.standard.items.length + this.pixel.items.length > 1) &&
         wizard !== this
       ) {
         event.preventDefault();
-        void this.ask("Закрыть все вкладки этого окна?", "Закрыть").then(
-          (ok) => {
-            if (ok && !win.isDestroyed()) {
-              this.confirmedClose = true;
-              win.close();
-            }
-          },
-        );
+        void this.ask(
+          hasTransfers
+            ? "При закрытии окна текущие загрузки прервутся. Закрыть окно?"
+            : "Закрыть все вкладки этого окна?",
+          "Закрыть",
+        ).then((ok) => {
+          if (ok && !win.isDestroyed()) {
+            this.confirmedClose = true;
+            win.close();
+          }
+        });
         return;
       }
+      this.pendingDialog?.(false);
+      this.fullscreen.stop();
       snapshot();
       if (wizard === this) wizard = undefined;
       windows.delete(this);
@@ -327,6 +431,7 @@ export class Browser {
     if (!this.tabs.active || this.win.isDestroyed()) return;
     const { profile: p, incognito } = this.ctx,
       t = this.tabs.active;
+    this.fullscreen.check(this.tabs);
     this.send("state", {
       ...this.tabs.state(),
       pixel: this.inPixel,
@@ -334,6 +439,8 @@ export class Browser {
       welcomeStep: wizard === this ? p.welcomeStep : null,
       incognito,
       max: this.win.isMaximized(),
+      siteZoom:
+        t.page === "settings" || this.panel === "settings" ? p.siteZoom : {},
       marked: p.bookmarks.some((b) => b.url === t.url),
       settings: incognito
         ? { ...p.settings, ...night.sharedSettings() }
@@ -345,7 +452,38 @@ export class Browser {
       softwareGraphics,
     });
   }
-  refresh = (page?: string) => {
+  private reportTransfers() {
+    const report = this.ctx.downloads.summary;
+    const { count, progress, paused } = report;
+    this.win.setProgressBar(count ? (progress ?? 2) : -1, {
+      mode: !count
+        ? "none"
+        : paused
+          ? "paused"
+          : progress === null
+            ? "indeterminate"
+            : "normal",
+    });
+    this.send("transferProgress", report);
+  }
+  refresh = (page?: string, origin?: string) => {
+    if (this.win.isDestroyed() || this.win.webContents.isDestroyed()) return;
+    if (page === "icon" && origin) {
+      this.send("icon", { origin, image: this.ctx.profile.icons[origin] });
+      return;
+    }
+    if (page === "downloads" || !page) this.reportTransfers();
+    if (page === "downloads") {
+      if (this.panel === "downloads" || this.tabs.active?.page === "downloads")
+        this.send("transfers", this.ctx.downloads.list());
+      return;
+    }
+    if (page === "zoom") {
+      this.standard.syncZoom();
+      this.pixel.syncZoom();
+      this.render();
+      page = "settings";
+    }
     if (
       page === "island" &&
       this.ctx.profile.settings.collapsed &&
@@ -370,13 +508,14 @@ export class Browser {
     }
     this.tabs.layout();
     this.render();
+    if (!page && this.ctx.profile.settings.bookmarkBar)
+      this.send("bookmarkStrip", bookmarkStrip(this.ctx.profile));
     if (this.panel && (!page || this.panel === page)) this.panelData();
     const t = this.tabs.active;
     if (!t || t.url) return;
     const p = this.ctx.profile;
     this.send("data", {
       page: t.page,
-      icons: p.icons,
       home:
         t.page === "home"
           ? {
@@ -389,7 +528,7 @@ export class Browser {
         t.page === "settings"
           ? p.grants
           : t.page === "downloads"
-            ? p.transfers
+            ? this.ctx.downloads.list()
             : t.page === "home"
               ? this.inPixel
                 ? p.pixelShortcuts
@@ -398,69 +537,75 @@ export class Browser {
     });
   };
   bind(w: WebContents) {
+    if (w !== this.win.webContents) {
+      this.fullscreen.bind(w, () => this.tabs);
+      this.ctx.fullscreen.set(w, async (origin) => {
+        const ready = () =>
+          windows.has(this) &&
+          !w.isDestroyed() &&
+          !this.win.isMinimized() &&
+          this.tabs.current === w &&
+          !this.tabs.covered &&
+          !this.tabs.active.error &&
+          wizard !== this;
+        if (!ready() || !w.isFocused() || this.fullscreen.active) return false;
+        const initial = w.getURL();
+        const ok = await this.ask(
+          this.tr(
+            "Разрешить сайту открыть страницу на весь экран? Для выхода нажмите Esc.",
+          ) +
+            "\n" +
+            origin,
+          "Разрешить один раз",
+        );
+        if (!ready() || w.getURL() !== initial) return false;
+        if (!ok) {
+          w.focus();
+          this.send(
+            "notice",
+            "Полный экран отклонён. Для нового запроса обновите страницу.",
+          );
+          return false;
+        }
+        w.focus();
+        return true;
+      });
+      w.on("focus", () => this.dismissSuggestions());
+      w.on("zoom-changed", (_, direction) => {
+        if (this.tabs.current === w) this.run(direction);
+      });
+      w.on("context-menu", (_, params) => {
+        if (this.tabs.current === w)
+          pageMenu(this.win, w, params, this.ctx.profile, (action, value) => {
+            if (this.tabs.current === w) this.run(action, value);
+          });
+      });
+    }
     w.on("before-input-event", (e, i) => {
-      if (i.type !== "keyDown" || this.pendingDialog) return;
-      const k = i.key.toLowerCase();
-      if (k === "f11") {
+      if (i.type !== "keyDown" || this.pendingDialog || this.editing) return;
+      const cmd = shortcut(i, this.tabs.finding);
+      if (!cmd) return;
+      if (cmd === "escape" && this.choices && w === this.win.webContents)
+        return;
+      if (
+        cmd === "fullscreen" ||
+        (cmd === "escape" && this.fullscreen.active)
+      ) {
         e.preventDefault();
-        this.win.setFullScreen(!this.win.isFullScreen());
+        if (!i.isAutoRepeat) {
+          this.dismissSuggestions();
+          this.fullscreen.toggle(this.tabs);
+        }
         return;
       }
       if (wizard === this) return;
-      const keys: Record<string, string> = {
-        t: "new",
-        n: "window",
-        w: "close",
-        l: "focus",
-        r: "reload",
-        h: "history",
-        j: "downloads",
-        d: "bookmark",
-        f: "find",
-        "+": "in",
-        "=": "in",
-        "-": "out",
-        "0": "reset",
-        tab: "next",
-        ",": "settings",
-      };
-      const shift: Record<string, string> = {
-        t: "reopen",
-        n: "private",
-        o: "bookmarks",
-        tab: "prev",
-        "+": "in",
-        r: "hard",
-      };
-      const cmd =
-        i.control || i.meta
-          ? (i.shift ? shift : keys)[k]
-          : i.alt
-            ? (
-                {
-                  arrowleft: "back",
-                  arrowright: "forward",
-                  home: "home",
-                } as Record<string, string>
-              )[k]
-            : k === "f5"
-              ? "reload"
-              : k === "escape"
-                ? "escape"
-                : k === "f3"
-                  ? "find"
-                  : "";
-      if (cmd) {
-        e.preventDefault();
-        this.run(cmd);
-      } else if ((i.control || i.meta) && /^[1-9]$/.test(k)) {
-        e.preventDefault();
+      e.preventDefault();
+      if (typeof cmd === "number") {
+        this.fullscreen.stop();
         this.tabs.select(
-          this.tabs.items[
-            k === "9" ? this.tabs.items.length - 1 : Number(k) - 1
-          ],
+          this.tabs.items[cmd === 9 ? this.tabs.items.length - 1 : cmd - 1],
         );
-      }
+      } else this.run(cmd);
     });
   }
   menu() {
@@ -469,10 +614,32 @@ export class Browser {
       ["window", "Новое окно", "Ctrl+N"],
       ["private", "Приватное окно", "Ctrl+Shift+N"],
       ["reopen", "Открыть закрытую вкладку", "Ctrl+Shift+T"],
+      ...(this.tabs.recentlyClosed().length
+        ? [["recent", "Недавно закрытые", ""]]
+        : []),
       ["history", "История", "Ctrl+H"],
       ["bookmarks", "Закладки", "Ctrl+Shift+O"],
+      ...(this.tabs.items.some((v) => v.url && !v.error)
+        ? [["bookmarkAll", "Сохранить вкладки в папку", "Ctrl+Shift+D"]]
+        : []),
+      [
+        "bookmarkBar",
+        this.ctx.profile.settings.bookmarkBar
+          ? "Скрыть панель закладок"
+          : "Показать панель закладок",
+        "Ctrl+Shift+B",
+      ],
       ["downloads", "Загрузки", "Ctrl+J"],
-      ["find", "Найти на странице", "Ctrl+F"],
+      ...(this.tabs.current || this.tabs.active.page !== "home"
+        ? [["find", "Найти на странице", "Ctrl+F"]]
+        : []),
+      ...(this.tabs.current && !this.tabs.active.error
+        ? [
+            ["savePage", "Сохранить страницу", "Ctrl+S"],
+            ["pdf", "Сохранить как PDF", "Ctrl+Shift+P"],
+            ["print", "Печать", "Ctrl+P"],
+          ]
+        : []),
       ...(!this.ctx.incognito ? [["addonSettings", "Расширения", ""]] : []),
       ["settings", "Настройки", "Ctrl+,"],
     ];
@@ -482,13 +649,11 @@ export class Browser {
     ) {
       this.send(
         "nightMenu",
-        items
-          .filter(([action]) => action !== "find")
-          .map(([action, label, shortcut]) => [
-            this.tr(label),
-            action,
-            shortcut,
-          ]),
+        items.map(([action, label, shortcut]) => [
+          this.tr(label),
+          action,
+          shortcut,
+        ]),
       );
       return;
     }
@@ -496,13 +661,13 @@ export class Browser {
       ([action, label, accelerator]) => ({
         label: this.tr(label),
         accelerator: accelerator || undefined,
-        enabled: action !== "find" || !!this.tabs.current,
+        enabled: action !== "find" || !this.tabs.active.error,
         click: () => this.run(action),
       }),
     );
     if (this.tabs.current)
       list.splice(
-        7,
+        list.findIndex((i) => i.accelerator === "Ctrl+F"),
         0,
         {
           label: this.tr("Масштаб") + " · " + this.tabs.state().zoom + "%",
@@ -515,25 +680,59 @@ export class Browser {
       );
     Menu.buildFromTemplate(list).popup({ window: this.win });
   }
-  siteMenu(): Electron.MenuItemConstructorOptions {
-    const origin = new URL(this.tabs.active.url).origin;
+  private siteItems(origin: string): Electron.MenuItemConstructorOptions[] {
     const p = this.ctx.profile;
-    return {
-      label: this.tr("Разрешения") + " · " + origin,
-      enabled: origin.startsWith("https:"),
-      submenu: permissions.map((key, i) => ({
+    const secure = origin.startsWith("https:");
+    const options: Electron.MenuItemConstructorOptions[] = permissions.map(
+      (key, i) => ({
         type: "checkbox",
+        enabled: secure,
         label: this.tr(["Уведомления", "Камера и микрофон", "Геолокация"][i]),
-        checked: p.grants[origin]?.includes(key),
+        checked: secure && !!p.grants[origin]?.includes(key),
         click: (item) => {
+          if (!secure) return;
           const list = new Set(p.grants[origin]);
           if (item.checked) list.add(key);
           else list.delete(key);
           if (list.size) p.grants[origin] = [...list];
           else delete p.grants[origin];
-          this.ctx.update();
+          this.ctx.update("settings");
+          this.send("notice", "Обновите страницу для применения разрешений");
         },
-      })),
+      }),
+    );
+    return [
+      { label: origin, enabled: false },
+      {
+        label: this.tr(secure ? "Соединение по HTTPS" : "Не защищено"),
+        enabled: false,
+      },
+      { type: "separator" },
+      ...options,
+      {
+        label: this.tr("Сбросить разрешения"),
+        enabled: !!p.grants[origin]?.length,
+        click: () => this.run("revoke", origin),
+      },
+      { type: "separator" },
+      {
+        label: this.tr("Удалить данные этого сайта"),
+        click: () => this.run("clearSite", origin),
+      },
+      {
+        label: this.tr("Конфиденциальность и безопасность"),
+        click: () => this.run("privacy"),
+      },
+    ];
+  }
+  siteMenu(): Electron.MenuItemConstructorOptions {
+    const url = web(this.tabs.current?.getURL() || "");
+    const enabled =
+      !!url && url === this.tabs.active.url && !this.tabs.active.error;
+    return {
+      label: this.tr("Информация о сайте"),
+      enabled,
+      submenu: enabled ? this.siteItems(new URL(url).origin) : [],
     };
   }
   run(action: string, a?: any, b?: any) {
@@ -547,12 +746,46 @@ export class Browser {
       { profile: p } = ctx,
       t = x.active,
       w = x.current;
+    if (
+      this.fullscreen.active &&
+      ![
+        "memory",
+        "in",
+        "out",
+        "reset",
+        "islandWidth",
+        "panelWidth",
+        "hideSuggestions",
+        "setting",
+        "openBackground",
+      ].includes(action)
+    )
+      this.fullscreen.stop();
     const tab = x.items.find((v) => v.id === a);
     const s = p.settings;
     const studioKey = this.inPixel ? "pixelStudio" : "studio",
       linksKey = this.inPixel ? "pixelShortcuts" : "shortcuts";
-    if (action === "switchSpace" && (this.pendingDialog || wizard === this))
+    if (
+      action === "switchSpace" &&
+      (this.pendingDialog || this.editing || wizard === this)
+    )
       return this.send("switched");
+    if (this.editing) {
+      const original = this.editing.original;
+      if (action === "saveBookmark") {
+        const error = this.editing.batch
+          ? saveFolder(p, this.editing.batch, a?.folder)
+          : saveBookmark(p, original, a);
+        if (error) return this.send("bookmarkError", error);
+      } else if (action === "deleteBookmark" && original) {
+        if (!p.bookmarks.includes(original))
+          return this.send("bookmarkError", "Закладка изменена в другом окне");
+        removeBookmark(p, original.url);
+      } else if (action !== "cancelBookmark") return;
+      this.finishBookmark();
+      if (action !== "cancelBookmark") ctx.update();
+      return;
+    }
     if (this.pendingDialog) {
       if (action === "answer") this.pendingDialog(a === true);
       return;
@@ -604,12 +837,48 @@ export class Browser {
       return this.send("defaultResult", result);
     }
     switch (action) {
-      case "addonSettings":
-        if (ctx.incognito) return;
-        x.add("", "settings");
-        this.refresh();
-        this.send("scrollAddons");
+      case "exitFullscreen":
         return;
+      case "siteInfo":
+        if (!w || t.error || !web(t.url) || w.getURL() !== t.url) return;
+        return Menu.buildFromTemplate(
+          this.siteItems(new URL(t.url).origin),
+        ).popup({ window: win });
+      case "clearSite": {
+        if (
+          !w ||
+          t.error ||
+          !web(t.url) ||
+          w.getURL() !== t.url ||
+          new URL(t.url).origin !== a
+        )
+          return;
+        const prompt =
+          this.tr(
+            "Удалить данные этого сайта и cookies связанного домена? Может потребоваться повторный вход.",
+          ) +
+          "\n" +
+          a;
+        if (!(await this.ask(prompt))) return;
+        await clearSiteData(ctx.session, a);
+        this.send("notice", "Данные удалены");
+        return;
+      }
+      case "privacy":
+      case "addonSettings": {
+        if (action === "addonSettings" && ctx.incognito) return;
+        if (this.panel) {
+          this.panel = "";
+          this.panelData();
+        }
+        const topic = action === "privacy" ? "scrollPrivacy" : "scrollAddons";
+        if (!t.url && t.page === "settings") return this.send(topic);
+        // Wait for this specific tab's first data paint. Sending an extra
+        // refresh here would immediately discard the focused control.
+        const target = x.add("", "settings");
+        this.settingsTarget = { tab: target.id, topic };
+        return;
+      }
       case "addonMenu": {
         if (ctx.incognito) return;
         const items: Electron.MenuItemConstructorOptions[] = addons
@@ -669,7 +938,11 @@ export class Browser {
         if (!this.panel) x.panelWidth = 0;
         // After a shell reload there may be no exit animation to acknowledge.
         this.dismissWelcome();
-        return this.refresh();
+        this.refresh();
+        if (this.settingsTarget?.tab === t.id)
+          this.send(this.settingsTarget.topic);
+        this.settingsTarget = undefined;
+        return;
       case "menu":
         return this.menu();
       case "min":
@@ -691,7 +964,26 @@ export class Browser {
       case "select":
         return x.select(tab!);
       case "reopen":
-        return x.reopen();
+        return x.reopen(a);
+      case "recent": {
+        const entries = x.recentlyClosed();
+        if (entries.length)
+          Menu.buildFromTemplate(
+            entries.map(({ id, title }) => ({
+              label: title.slice(0, 90).replaceAll("&", "&&"),
+              click: () => x.reopen(id),
+            })),
+          ).popup({ window: win });
+        return;
+      }
+      case "moveLeft":
+      case "moveRight": {
+        const adjacent =
+          x.items[x.items.indexOf(t) + (action === "moveLeft" ? -1 : 1)];
+        if (adjacent) x.move(t.id, adjacent.id);
+        snapshot();
+        return this.render();
+      }
       case "move":
         x.move(a, b);
         snapshot();
@@ -741,20 +1033,33 @@ export class Browser {
           })),
         ).popup({ window: win });
         return;
+      case "copyTab":
+        if (tab && web(tab.url)) clipboard.writeText(tab.url);
+        return;
       case "duplicate":
-        if (tab) x.add(tab.url, tab.page);
+        if (tab) x.duplicate(tab);
         return;
       case "others":
+      case "right": {
+        if (!tab) return;
+        const batch = x.candidates(tab, action);
         if (
-          x.items.length > 2 &&
-          !(await this.ask("Закрыть остальные вкладки?", "Закрыть"))
+          !batch.length ||
+          (batch.length > 1 &&
+            !(await this.ask(
+              action === "others"
+                ? "Закрыть остальные незакреплённые вкладки?"
+                : "Закрыть незакреплённые вкладки справа?",
+              "Закрыть",
+            )))
         )
           return;
-        if (tab) {
-          x.select(tab);
-          for (const other of [...x.items]) if (other !== tab) x.close(other);
-        }
+        if (!x.items.includes(tab)) return;
+        if (batch.includes(x.active)) x.select(tab);
+        for (const other of batch.reverse())
+          if (x.items.includes(other) && !other.pinned) x.close(other);
         return;
+      }
       case "tabMenu":
         if (tab)
           Menu.buildFromTemplate([
@@ -796,7 +1101,18 @@ export class Browser {
               click: () => this.run("duplicate", tab.id),
             },
             {
+              label: this.tr("Копировать адрес страницы"),
+              enabled: !!web(tab.url),
+              click: () => this.run("copyTab", tab.id),
+            },
+            {
+              label: this.tr("Закрыть вкладки справа"),
+              enabled: x.candidates(tab, "right").length > 0,
+              click: () => this.run("right", tab.id),
+            },
+            {
               label: this.tr("Закрыть остальные"),
+              enabled: x.candidates(tab, "others").length > 0,
               click: () => this.run("others", tab.id),
             },
             { label: this.tr("Закрыть вкладку"), click: () => x.close(tab) },
@@ -816,12 +1132,63 @@ export class Browser {
       case "bookmarks":
       case "downloads":
         return x.add("", action);
+      case "openWindow":
+      case "openPrivate": {
+        if (typeof a !== "string" || !web(a)) return;
+        const destination = new Browser(
+          action === "openPrivate" || ctx.incognito
+            ? privateContext(p)
+            : regular,
+        );
+        return destination.tabs.load(destination.tabs.active, a);
+      }
+      case "openBackground":
+        if (typeof a === "string" && web(a)) x.add(a, "home", false);
+        return;
       case "openLink":
         if (typeof a === "string" && web(a)) {
           x.add(a);
           return;
         }
         return;
+      case "suggest": {
+        if (typeof a !== "string" || !Number.isSafeInteger(b)) return;
+        const rows = suggestions(p, this.inPixel, a);
+        this.choices = { token: b, rows, tab: t.id };
+        return this.send("suggestions", this.choices);
+      }
+      case "placeSuggestions": {
+        if (
+          this.choices?.token !== a ||
+          !this.choices ||
+          this.choices.tab !== t.id ||
+          !w ||
+          t.error ||
+          !b ||
+          !Number.isInteger(b.selected) ||
+          !this.choices.rows[b.selected]
+        )
+          return;
+        return this.addressList.show(
+          {
+            ...this.choices,
+            selected: b.selected,
+            language: s.language,
+            theme: this.inPixel
+              ? "pixel"
+              : regular.profile.settings.nightModeEnabled
+                ? "night"
+                : s.theme,
+            engine: s.engine,
+          },
+          b.left,
+          b.width,
+        );
+      }
+      case "hideSuggestions":
+        this.choices = undefined;
+        return this.addressList.hide();
+      case "goNew":
       case "go": {
         const url = typeof a === "string" && address(a, s.engine);
         if (!url)
@@ -830,14 +1197,14 @@ export class Browser {
             "Введите адрес HTTP(S) или поисковый запрос",
           );
         x.find(false);
+        if (action === "goNew") return x.add(url);
         return x.load(t, url);
       }
       case "back":
-        if (w?.navigationHistory.canGoBack()) w.navigationHistory.goBack();
-        return;
       case "forward":
-        if (w?.navigationHistory.canGoForward())
-          w.navigationHistory.goForward();
+        return x.navigate(action);
+      case "trail":
+        if (a === "back" || a === "forward") x.historyMenu(a);
         return;
       case "reload":
         if (t.error) x.load(t, t.url);
@@ -846,18 +1213,36 @@ export class Browser {
         return;
       case "hard":
         return w?.reloadIgnoringCache();
+      case "pdf":
+      case "savePage":
+      case "print":
+        if (w && !t.error && w.getURL() === t.url) {
+          try {
+            if (await exportPage(win, w, p, action))
+              this.send("notice", "Страница сохранена");
+          } catch {
+            if (!win.isDestroyed())
+              await this.ask(
+                action === "print"
+                  ? "Не удалось напечатать страницу"
+                  : "Не удалось сохранить страницу. Проверьте путь и расширение файла.",
+                "OK",
+              );
+          }
+        }
+        return;
+      case "forgetZoom":
+        if (typeof a === "string" && Object.hasOwn(p.siteZoom, a)) {
+          delete p.siteZoom[a];
+          ctx.update("zoom");
+        }
+        return;
       case "in":
       case "out":
       case "reset":
-        if (w) {
-          w.zoomFactor =
-            action === "reset"
-              ? s.zoom / 100
-              : Math.min(
-                  3,
-                  Math.max(0.5, w.zoomFactor + (action === "in" ? 0.1 : -0.1)),
-                );
-          this.render();
+        if (w && !t.error && web(w.getURL())) {
+          changeZoom(p, w.getURL(), action);
+          ctx.update("zoom");
         }
         return;
       case "escape":
@@ -876,7 +1261,13 @@ export class Browser {
         this.render();
         w?.focus();
         return;
+      case "findPrevious":
+      case "findNext":
+        if (x.finding) this.send("repeatFind", action === "findNext" ? 1 : -1);
+        return;
       case "find":
+        win.webContents.focus();
+        if (!w) return this.send("focusFilter");
         if (w && !t.error) {
           x.find(true);
           this.render();
@@ -889,9 +1280,59 @@ export class Browser {
         else w?.stopFindInPage("clearSelection");
         return;
       case "bookmark":
-        if (!t.error && web(t.url))
-          toggle(p.bookmarks, { url: t.url, title: t.title });
+        if (!t.url || t.error) return this.run("bookmarks");
+        if (web(t.url)) {
+          const existing = p.bookmarks.find((link) => link.url === t.url);
+          if (existing) return this.editBookmark(existing);
+          const error = saveBookmark(p, undefined, {
+            url: t.url,
+            title: t.title,
+          });
+          this.send("notice", error || "Закладка добавлена");
+        }
         break;
+      case "bookmarkAll": {
+        const batch = unbookmarkedTabs(p.bookmarks, x.items);
+        if (!batch.length)
+          return this.send("notice", "Нет новых сайтов для сохранения");
+        return this.editBookmark(undefined, batch);
+      }
+      case "bookmarkBar":
+        s.bookmarkBar = !s.bookmarkBar;
+        break;
+      case "editBookmark":
+      case "bookmarkMenu": {
+        if (a === undefined && action === "editBookmark")
+          return this.editBookmark();
+        const link = p.bookmarks.find((l) => l.url === a);
+        if (!link) return;
+        return action === "editBookmark"
+          ? this.editBookmark(link)
+          : this.bookmarkMenu(link);
+      }
+      case "folderMenu":
+        if (typeof a === "string" && a) this.folderMenu(a);
+        return;
+      case "openFolder": {
+        if (typeof a !== "string" || !a) return;
+        const links = p.bookmarks.filter((l) => l.folder === a);
+        if (
+          links.length > 8 &&
+          !(await this.ask(
+            "Открыть все сайты этой папки в новых вкладках?",
+            "Открыть",
+          ))
+        )
+          return;
+        if (win.isDestroyed()) return;
+        for (const link of links) x.add(link.url, "home", false);
+        if (links.length)
+          this.send("notice", "Закладки открыты в фоновых вкладках");
+        return;
+      }
+      case "copyUrl":
+        if (typeof a === "string" && web(a)) clipboard.writeText(a);
+        return;
       case "wallpaperError":
         return this.ask(
           "Не удалось сохранить фон. Выберите PNG, JPEG или WebP до 20 МБ.",
@@ -951,7 +1392,8 @@ export class Browser {
         {
           const key: string = a === "shortcuts" ? linksKey : a;
           if (key === "history" || key === "bookmarks" || key === linksKey) {
-            p[key] = p[key].filter((l) => l.url !== b);
+            if (key === "bookmarks") removeBookmark(p, b);
+            else p[key] = p[key].filter((l) => l.url !== b);
             if (web(b)) {
               const origin = new URL(b).origin;
               if (
@@ -959,14 +1401,28 @@ export class Browser {
                   (list) =>
                     list.some((link) => new URL(link.url).origin === origin),
                 )
-              )
+              ) {
                 delete p.icons[origin];
+                ctx.update("icon", origin);
+              }
             }
           }
         }
         break;
-      case "download":
-        return ctx.downloads.act(a, b);
+      case "download": {
+        const error = await ctx.downloads.act(a, b);
+        if (error) this.send("notice", error);
+        return;
+      }
+      case "clearDownloads":
+        if (
+          await this.ask(
+            "Очистить список завершённых загрузок? Файлы останутся на диске.",
+            "Очистить",
+          )
+        )
+          ctx.downloads.clearFinished();
+        return;
       case "panel":
         if (this.inPixel && a && a !== "studio") return;
         if (
@@ -983,6 +1439,7 @@ export class Browser {
         )
           return;
         this.panel = a;
+        if (a === "settings") this.render();
         this.panelData();
         return;
       case "panelWidth":
@@ -1010,6 +1467,7 @@ export class Browser {
           return;
         }
         change(s, a, b);
+        if (a === "zoom") return ctx.update("zoom");
         if (wizard === this)
           void p.flush().catch(() => this.send("welcomeError"));
         snapshot();
@@ -1022,7 +1480,10 @@ export class Browser {
         break;
       }
       case "revoke":
-        if (typeof a === "string") delete p.grants[a];
+        if (typeof a === "string" && Object.hasOwn(p.grants, a)) {
+          delete p.grants[a];
+          this.send("notice", "Обновите страницу для применения разрешений");
+        }
         break;
       case "clear":
         if (!["history", "cookies", "cache"].includes(a)) return;
@@ -1031,12 +1492,19 @@ export class Browser {
             a === "history"
               ? "Очистить всю историю посещений?"
               : a === "cookies"
-                ? "Удалить cookies и данные сайтов? Может потребоваться повторный вход."
+                ? "Удалить все cookies? Может потребоваться повторный вход."
                 : "Очистить кеш браузера?",
           ))
         )
           return;
         if (a === "history") {
+          for (const browser of windows)
+            if (browser.ctx === ctx) {
+              browser.standard.clearClosed();
+              browser.pixel.clearClosed();
+              browser.dismissSuggestions();
+              browser.send("icons", {});
+            }
           p.history = [];
           p.icons = {};
         }

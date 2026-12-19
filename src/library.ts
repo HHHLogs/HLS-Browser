@@ -1,4 +1,9 @@
-export type Link = { url: string; title: string; time?: number };
+export type Link = {
+  url: string;
+  title: string;
+  time?: number;
+  folder?: string;
+};
 export function remember(list: Link[], entry: Link, limit = 2000) {
   const index = list.findIndex((item) => item.url === entry.url);
   if (index >= 0) list.splice(index, 1);

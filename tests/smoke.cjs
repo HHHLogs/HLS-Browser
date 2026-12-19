@@ -203,6 +203,17 @@ async function test() {
     .find((w) => w.getURL() === base + "/");
   assert(guest);
   await guest.executeJavaScript("window.islandMarker = 'still loaded'");
+  await until(
+    () =>
+      ui(
+        '!!document.querySelector("#tabs .active img.site.tabicon")?.naturalWidth',
+      ),
+    "live tab same-origin favicon",
+  );
+  assert.equal(
+    await guest.executeJavaScript("window.islandMarker"),
+    "still loaded",
+  );
   const originalCount = await ui("state.tabs.length");
   for (const action of [
     "history",

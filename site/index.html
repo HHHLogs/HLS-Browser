@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Скачать HLS Browser</title>
+    <link rel="icon" href="app.png" />
+    <link rel="stylesheet" href="style.css?v={{build}}" />
+  </head>
+  <body class="landing">
+    <main class="card">
+      <img src="app.png" width="86" height="86" alt="" />
+      <h1>HLS Browser</h1>
+      <p class="release">{{version}} · Windows x64 · {{size}} МиБ</p>
+      <a class="changes" href="changelog.html"
+        >История изменений <span aria-hidden="true">→</span></a
+      >
+      <p>Локальные подсказки, папки закладок<br />и сохранение страниц в PDF</p>
+      {{download}}
+      <div role="status"></div>
+      <small
+        >Установщик без цифровой подписи.<br />Установка в Windows пока не
+        проверена.</small
+      >
+      <footer>
+        <a href="SHA256.txt?v={{build}}">SHA-256</a><span>·</span
+        ><a href="{{repo}}/tree/{{revision}}">Исходный код</a>
+      </footer>
+    </main>
+  </body>
+</html>

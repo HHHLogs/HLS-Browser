@@ -68,7 +68,8 @@
   & .start p {
     color: var(--ink);
   }
-  & #island {
+  & #island,
+  & #island.simple .island-glass {
     --body-glass: #ebf6ffe8;
     --ice: #005cb2;
   }
