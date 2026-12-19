@@ -1,1 +1,1 @@
-c0e0d69b298f143344c8266596cb42bb9795b6b7057e0d2c6d838e285b5ff83e  HLS-Browser-Setup-x64.exe
+ea8760a8093dc307dfc2c6a6c15e72b8c54de3386916681d476c7dd5a797dbd2  HLS-Browser-Setup-x64.exe
