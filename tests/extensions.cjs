@@ -146,10 +146,14 @@ async function run() {
   }
   const manage = async () => {
     await ui('send("addonSettings")');
-    await wait("settings management", '!!$("[data-addon=install]")');
+    // The closing drawer can briefly contain a second install button.
+    await wait(
+      "settings management",
+      '!!$("main .settings-page [data-addon=install]")',
+    );
     await wait(
       "manager scrolled into view",
-      '$("[data-addon=install]").getBoundingClientRect().bottom <= innerHeight',
+      '$("main .settings-page [data-addon=install]")?.getBoundingClientRect().bottom <= innerHeight',
     );
   };
   if (phase === "install") {
