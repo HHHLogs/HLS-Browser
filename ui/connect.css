@@ -1,0 +1,82 @@
+.connect {
+  container-type: inline-size;
+}
+.connect small {
+  color: var(--muted);
+  line-height: 1.45;
+}
+.connect > small {
+  display: block;
+  padding: 0 20px 16px;
+}
+.connect strong {
+  font-weight: 600;
+}
+.connect [role="status"] strong::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  margin-right: 8px;
+}
+.connect [data-online="true"]::before {
+  background: var(--cyan);
+  box-shadow: var(--glow);
+}
+.connect-services,
+.connect-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 10px;
+  padding: 4px 16px 14px;
+}
+.connect-samples:empty {
+  display: none;
+}
+.connect-services > div,
+.connect-samples > div {
+  padding: 14px;
+  background: var(--field);
+  border: var(--hairline);
+  border-radius: var(--small);
+}
+.connect-metric {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--muted);
+  gap: 5px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.connect-metric b {
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.connect-samples small {
+  display: block;
+  margin-top: 10px;
+}
+.connect .row button {
+  background: var(--hover);
+  padding-inline: 12px;
+}
+.connect button:disabled {
+  opacity: var(--dim);
+}
+@container (max-width:420px) {
+  .connect .row {
+    gap: 6px;
+    padding: 12px;
+  }
+  .connect .row [role="status"] {
+    flex-basis: 100%;
+  }
+  .connect-services,
+  .connect-samples {
+    padding-inline: 10px;
+  }
+}

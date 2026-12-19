@@ -1,3 +1,4 @@
+import { resolverOptions, serviceFor } from "./connect";
 import { IslandView } from "./island-view";
 import { createUpdater, startInstaller } from "./update-windows";
 import { changesUrl, type Updates } from "./updates";
@@ -91,6 +92,18 @@ function snapshot() {
     regular.profile.schedule();
   }
 }
+function contexts() {
+  return new Set([regular, ...[...windows].flatMap((b) => [b.base, b.ctx])]);
+}
+let networkTimer: NodeJS.Timeout | undefined;
+function networkSignal(reason: string) {
+  clearTimeout(networkTimer);
+  const update = () => {
+    for (const ctx of contexts()) ctx.network.signal(reason);
+  };
+  if (reason === "change") networkTimer = setTimeout(update, 400);
+  else update();
+}
 export async function launch() {
   const profile = new Profile(
     path.join(app.getPath("userData"), "profile.json"),
@@ -99,6 +112,9 @@ export async function launch() {
     app.getPreferredSystemLanguages()[0] || app.getLocale(),
   );
   await profile.load();
+  // Must precede updates, extension startup and session restore. No fallback
+  // to the default "automatic" policy if a strict configuration is rejected.
+  app.configureHostResolver(resolverOptions(profile.settings));
   updater = createUpdater((state) => {
     for (const b of windows)
       if (!b.ctx.incognito) b.send("updateStatus", state);
@@ -122,7 +138,11 @@ export async function launch() {
     }
   });
   night.check();
-  powerMonitor.on("resume", () => night.check());
+  powerMonitor.on("suspend", () => networkSignal("suspend"));
+  powerMonitor.on("resume", () => {
+    night.check();
+    networkSignal("resume");
+  });
   Menu.setApplicationMenu(null);
   ipcMain.on("command", (e, action, ...args) => {
     const b = [...windows].find((b) => b.win.webContents === e.sender);
@@ -135,6 +155,8 @@ export async function launch() {
     snapshot();
     night.stop();
     updater?.stop();
+    clearTimeout(networkTimer);
+    for (const ctx of contexts()) ctx.network.recovery.cancel();
     exiting = true;
     void profile.flush().then(
       () => app.quit(),
@@ -263,7 +285,7 @@ export class Browser {
   private panel = "";
   private settingsTarget?: {
     tab: number;
-    topic: "scrollAddons" | "scrollPrivacy" | "scrollUpdate";
+    topic: "scrollConnect" | "scrollAddons" | "scrollPrivacy" | "scrollUpdate";
   };
   private resumePage = false;
   private panelData() {
@@ -504,10 +526,42 @@ export class Browser {
       engines: Object.keys(engines),
       directory: p.settings.directory || app.getPath("downloads"),
       version: app.getVersion(),
+      connect: this.connectionState(),
       update: incognito ? undefined : updater?.state,
       chromium: process.versions.chrome,
       softwareGraphics,
     });
+  }
+  private connectionState() {
+    const { secureDns, dnsProvider } = regular.profile.settings;
+    return { secureDns, dnsProvider, ...this.ctx.network.state() };
+  }
+  private async readServiceTabs() {
+    const space = this.tabs;
+    const active = space.active;
+    // At most one snapshot per service. Prefer the tab that opened Settings.
+    const seen = new Set<string>();
+    const pages = [...space.items]
+      .reverse()
+      .sort(
+        (a, b) =>
+          Number(b.id === active.opener) - Number(a.id === active.opener),
+      )
+      .flatMap((t) => {
+        const service = serviceFor(t.url);
+        if (!service || seen.has(service) || !t.view || t.error) return [];
+        seen.add(service);
+        return [t.view.webContents];
+      });
+    const samples = await Promise.all(
+      pages.map((w) => space.ctx.network.metrics.read(w)),
+    );
+    if (
+      this.tabs === space &&
+      active === space.active &&
+      !this.win.isDestroyed()
+    )
+      this.send("serviceSamples", samples.filter(Boolean));
   }
   private reportTransfers() {
     const report = this.ctx.downloads.summary;
@@ -525,6 +579,8 @@ export class Browser {
   }
   refresh = (page?: string, origin?: string) => {
     if (this.win.isDestroyed() || this.win.webContents.isDestroyed()) return;
+    if (page === "connect")
+      return this.send("connectionState", this.connectionState());
     if (page === "icon" && origin) {
       this.send("icon", { origin, image: this.ctx.profile.icons[origin] });
       return;
@@ -708,6 +764,7 @@ export class Browser {
           ]
         : []),
       ...(!this.ctx.incognito ? [["addonSettings", "Расширения", ""]] : []),
+      ["connectSettings", "HLS Connect", ""],
       ["settings", "Настройки", "Ctrl+,"],
     ];
     if (
@@ -813,6 +870,10 @@ export class Browser {
       { profile: p } = ctx,
       t = x.active,
       w = x.current;
+    if (action === "networkSignal") {
+      if (["online", "offline", "change"].includes(a)) networkSignal(a);
+      return;
+    }
     if (
       this.fullscreen.active &&
       ![
@@ -972,6 +1033,15 @@ export class Browser {
         });
         return;
       }
+      case "connectCheck":
+        if (this.panel === "settings" || (!t.url && t.page === "settings"))
+          await ctx.network.diagnose();
+        return;
+      case "serviceSamples":
+        if (this.panel === "settings" || (!t.url && t.page === "settings"))
+          await this.readServiceTabs();
+        return;
+      case "connectSettings":
       case "updateSettings":
       case "privacy":
       case "addonSettings": {
@@ -982,11 +1052,13 @@ export class Browser {
           this.panelData();
         }
         const topic =
-          action === "updateSettings"
-            ? "scrollUpdate"
-            : action === "privacy"
-              ? "scrollPrivacy"
-              : "scrollAddons";
+          action === "connectSettings"
+            ? "scrollConnect"
+            : action === "updateSettings"
+              ? "scrollUpdate"
+              : action === "privacy"
+                ? "scrollPrivacy"
+                : "scrollAddons";
         if (!t.url && t.page === "settings") return this.send(topic);
         // Wait for this specific tab's first data paint. Sending an extra
         // refresh here would immediately discard the focused control.
@@ -1598,6 +1670,33 @@ export class Browser {
           !regular.profile.settings.nightModeEnabled,
         );
       case "setting":
+        if (a === "secureDns" || a === "dnsProvider") {
+          if (ctx.incognito || wizard === this) return;
+          const candidate = { ...s };
+          change(candidate, a, b);
+          if (
+            candidate[a as "secureDns" | "dnsProvider"] ===
+            s[a as "secureDns" | "dnsProvider"]
+          )
+            return;
+          try {
+            app.configureHostResolver(resolverOptions(candidate));
+          } catch {
+            this.send(
+              "notice",
+              "Не удалось изменить DNS. Сохранены предыдущие настройки.",
+            );
+            return this.refresh();
+          }
+          change(s, a, b);
+          for (const context of contexts()) {
+            void context.session.clearHostResolverCache().catch(() => {});
+            context.network.signal("dns");
+          }
+          ctx.update();
+          return;
+        }
+        if (a === "autoRecover" && b === false) ctx.network.recovery.cancel();
         if (typeof a === "string" && Object.hasOwn(nightDefaults, a)) {
           if (!this.inPixel && wizard !== this) night.set(a, b);
           return;

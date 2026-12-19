@@ -31,3 +31,4 @@ run("tests/extensions.cjs", ["install", "disabled", "restore", "removed"]);
 run("tests/everyday.cjs", ["daily", "dailyRestart"]);
 run("tests/update-ui.cjs", ["update", "updateRestart"]);
 run("tests/personal.cjs", ["look", "lookRestore"]);
+run("tests/connect-ui.cjs", ["connect", "connectRestart"]);

@@ -1,3 +1,4 @@
+import { NetworkEngine } from "./network";
 import { session, app } from "electron";
 import { randomUUID } from "node:crypto";
 import { Downloads } from "./downloads";
@@ -7,6 +8,7 @@ import { allowed, fullscreenOrigin } from "./permissions";
 export class Context {
   readonly session;
   readonly downloads;
+  readonly network;
   fullscreen = new WeakMap<
     Electron.WebContents,
     (origin: string) => Promise<boolean>
@@ -58,6 +60,9 @@ export class Context {
         });
       },
     );
+    this.network = new NetworkEngine(s, () => {
+      for (const fn of this.listeners) fn("connect");
+    });
     s.setDevicePermissionHandler(() => false);
     s.setDownloadPath(app.getPath("downloads"));
     this.downloads = new Downloads(s, profile, () => this.update("downloads"));
@@ -68,6 +73,7 @@ export class Context {
   }
   dispose() {
     if (this.incognito) {
+      this.network.dispose();
       this.downloads.dispose();
       this.session.removeAllListeners("will-download");
       this.session.webRequest.onBeforeRequest(null);

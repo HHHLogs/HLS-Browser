@@ -737,6 +737,7 @@ function settings(grants, previous) {
     tr("При запуске"),
     setting(tr("Восстанавливать окна и вкладки"), "restore"),
   );
+  group("HLS Connect", ...connectRows(setting));
   const privacy = [
     ...(!state.incognito
       ? [setting(tr("Сохранять историю"), "saveHistory")]
@@ -839,6 +840,26 @@ function settings(grants, previous) {
 const homeDrafts = {};
 listen((topic, data) => {
   addressBox.receive(topic, data);
+  if (topic === "scrollConnect") {
+    const filter = main.querySelector(".settings-filter");
+    if (filter) {
+      filter.value = "";
+      filter.oninput();
+    }
+    const card = main.querySelector(".connect");
+    card
+      ?.closest(".card")
+      ?.previousElementSibling?.scrollIntoView({ block: "start" });
+    card?.querySelector(".connect-check")?.focus({ preventScroll: true });
+  }
+  if (topic === "connectionState" && state) {
+    state.connect = data;
+    for (const card of document.querySelectorAll(".connect"))
+      card.syncNetwork(data);
+  }
+  if (topic === "serviceSamples")
+    for (const card of document.querySelectorAll(".connect"))
+      card.syncSamples(data);
   if (topic === "railClick" && !state?.pixel) {
     const target = [...document.querySelectorAll("#rail button")].find(
       (b) => (b.dataset.action || b.id) === data,

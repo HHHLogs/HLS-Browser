@@ -1,3 +1,4 @@
+import { connectDefaults, providers, type Provider } from "./connect";
 import { validRecord, type Installed } from "./extensions";
 import type { SavedSpace } from "./tabs";
 import { defaultHome, changeHome } from "./home";
@@ -19,6 +20,7 @@ export const appearance = {
   font: "system",
 };
 export const defaults = {
+  ...connectDefaults,
   ...appearance,
   ...nightDefaults,
   language: "ru" as Language,
@@ -47,6 +49,12 @@ export const defaults = {
 export type Settings = typeof defaults;
 export function change(settings: Settings, key: string, value: unknown) {
   readNightSetting(settings, key, value);
+  if (
+    key === "dnsProvider" &&
+    typeof value === "string" &&
+    Object.hasOwn(providers, value)
+  )
+    settings.dnsProvider = value as Provider;
   if (typeof value === "string") {
     if (key === "accent" && /^#[0-9a-f]{6}$/i.test(value))
       settings.accent = value;
@@ -90,7 +98,9 @@ export function change(settings: Settings, key: string, value: unknown) {
     settings.zoom = value;
   if (
     typeof value === "boolean" &&
-    (key === "saveHistory" ||
+    (key === "secureDns" ||
+      key === "autoRecover" ||
+      key === "saveHistory" ||
       key === "checkUpdates" ||
       key === "home" ||
       key === "suggest" ||

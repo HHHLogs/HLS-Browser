@@ -292,6 +292,8 @@ export class Tabs extends Workspace<Tab> {
   }
   dispose(t: Tab) {
     const view = t.view;
+    if (view && !view.webContents.isDestroyed())
+      this.ctx.network.recovery.cancel(view.webContents.id);
     t.view = undefined;
     if (this.shown === view && view) {
       this.overlay?.(undefined, 0, 0);
@@ -354,7 +356,7 @@ export class Tabs extends Workspace<Tab> {
     if (!items.length) return this.navigate(direction);
     Menu.buildFromTemplate(items).popup({ window: this.win });
   }
-  load(t: Tab, url: string, saved?: Trail) {
+  load(t: Tab, url: string, saved?: Trail, attempt = 0) {
     if (!web(url)) return;
     if (!t.url && !saved) t.firstPage = t.page;
     t.resume = undefined;
@@ -364,11 +366,37 @@ export class Tabs extends Workspace<Tab> {
     t.url = url;
     t.title = url;
     const w = t.view.webContents;
+    const { recovery } = this.ctx.network;
+    recovery.cancel(w.id);
     const navigation = saved
       ? w.navigationHistory.restore(saved)
       : w.loadURL(url);
     void navigation.catch((e) => {
-      if (t.view?.webContents !== w || t.url !== url || t.error) return;
+      if (t.view?.webContents !== w || w.isDestroyed() || t.url !== url) return;
+      // loadURL is our own GET. Never replay a form, redirect, history entry,
+      // or navigation initiated inside a page. did-fail-load may have fired first.
+      if (
+        !saved &&
+        this.ctx.profile.settings.autoRecover &&
+        this.visible &&
+        t === this.active
+      ) {
+        recovery.schedule(w.id, e.code, attempt, () => {
+          if (
+            this.visible &&
+            this.active === t &&
+            t.view?.webContents === w &&
+            !w.isDestroyed() &&
+            !w.isCrashed() &&
+            !w.isLoadingMainFrame() &&
+            t.error &&
+            t.url === url &&
+            this.ctx.profile.settings.autoRecover
+          )
+            this.load(t, url, undefined, attempt + 1);
+        });
+      }
+      if (t.error) return;
       if (e.code === "ERR_ABORTED") {
         if (web(w.getURL())) {
           t.url = w.getURL();
@@ -414,6 +442,11 @@ export class Tabs extends Workspace<Tab> {
     });
     const w = view.webContents;
     this.bind(w);
+    this.ctx.network.metrics.bind(w);
+    w.on("did-start-navigation", (e) => {
+      if (e.isMainFrame && !e.isSameDocument)
+        this.ctx.network.recovery.cancel(w.id);
+    });
     w.setAudioMuted(t.muted);
     const valid = () => t.view === view && !w.isDestroyed();
     const sync = () => {
@@ -516,6 +549,7 @@ export class Tabs extends Workspace<Tab> {
     });
     w.on("did-fail-load", (_, code, reason, url, main) => {
       if (!valid() || !main || code === -3) return;
+      if (reason === "ERR_NETWORK_CHANGED") this.ctx.network.signal("change");
       if (web(url)) t.url = url;
       this.fail(t, reason || String(code));
     });
