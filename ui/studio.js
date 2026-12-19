@@ -56,15 +56,27 @@ function renderClock() {
   if (document.hidden) return;
   const clock = document.querySelector(".home-clock");
   const calendar = document.querySelector(".home-calendar");
-  if (!clock && !calendar) return;
+  const hero = document.querySelector(".hero-value");
+  if (!clock && !calendar && !hero) return;
   const date = new Date();
   const lang = document.documentElement.lang;
-  if (clock)
-    clock.textContent = date.toLocaleTimeString(lang, {
+  if (clock || hero) {
+    const time = date.toLocaleTimeString(lang, {
       hour: "2-digit",
       minute: "2-digit",
       hour12: !homeData.config.format24,
     });
+    if (clock) clock.textContent = time;
+    if (hero)
+      hero.textContent =
+        homeData.config.heading === "time"
+          ? time
+          : date.toLocaleDateString(lang, {
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+            });
+  }
   if (calendar) {
     const year = date.getFullYear(),
       month = date.getMonth();
@@ -178,6 +190,8 @@ function composeHome(section, nodes) {
     grid.append(block);
   }
   section.append(grid);
+  if (Object.keys(cfg.positions).length)
+    arrangeHome(section, grid, cfg.positions);
   setWallpaper(cfg);
   return grid;
 }
@@ -207,9 +221,15 @@ function setWallpaper(cfg) {
   const asset =
     choice === "custom"
       ? getImage()
-      : ["morning", "landscape"].includes(choice)
-        ? choice + ".png"
-        : null;
+      : ["jade", "iris", "rose", "amber"].includes(choice)
+        ? "generated/" + choice + ".webp"
+        : ["morning", "landscape"].includes(choice)
+          ? choice + ".png"
+          : null;
+  root.toggleAttribute(
+    "data-scenic",
+    ["jade", "iris", "rose", "amber"].includes(choice),
+  );
   if (asset)
     root.style.setProperty("--custom-wallpaper", 'url("' + asset + '")');
   else root.style.removeProperty("--custom-wallpaper");
@@ -251,6 +271,27 @@ function studioControls() {
     el("h1", "Home Studio"),
     el("small", tr("Перетаскивайте модули или меняйте порядок стрелками.")),
   );
+  const tools = el("div", null, "studio-actions");
+  const place = button(tr("Расставить мышью"), startPlacement, "move-widgets");
+  place.disabled = !cfg.layout.some((k) => !cfg.hidden.includes(k));
+  tools.append(place);
+  if (Object.keys(cfg.positions).length)
+    tools.append(
+      button(tr("Вернуть сетку"), () => editHome("positions", {}), "use-grid"),
+    );
+  section.append(tools);
+  const hero = el("select");
+  hero.ariaLabel = tr("Заголовок");
+  for (const [id, label] of [
+    ["logo", "Логотип HLS"],
+    ["time", "Время"],
+    ["date", "Дата"],
+  ])
+    hero.add(new Option(tr(label), id));
+  hero.value = cfg.heading;
+  hero.onchange = () => editHome("heading", hero.value);
+  if (cfg.layout.includes("logo"))
+    section.append(row(el("span", tr("Заголовок")), hero));
   for (const id of [
     ...cfg.layout,
     ...Object.keys(moduleLabels).filter((id) => !cfg.layout.includes(id)),
@@ -309,7 +350,7 @@ function studioControls() {
     input.onchange = () => fn(input.checked);
     section.append(row(el("span", label, "truncate"), input));
   }
-  if (cfg.layout.includes("clock"))
+  if (cfg.layout.includes("clock") || cfg.heading === "time")
     checkbox(tr("24-часовой формат"), cfg.format24, (v) =>
       editHome("format24", v),
     );
@@ -330,6 +371,10 @@ function studioControls() {
       auto: "Фон HLS",
       landscape: "Горы",
       morning: "Рассвет",
+      jade: "Изумруд",
+      iris: "Ирис",
+      amber: "Янтарь",
+      rose: "Роза",
       ...(getImage() ? { custom: "Свой фон" } : {}),
     }))
       wallpaper.add(new Option(tr(title), value));

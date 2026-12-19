@@ -296,10 +296,21 @@ function render(s) {
   const spaceChanged = state?.pixel !== s.pixel;
   if (state && spaceChanged) {
     drag = null;
-    homeDrafts[Number(state.pixel)] = {
-      query: $(".search input")?.value || "",
-      scroll: $(".modules")?.scrollTop || 0,
-    };
+    if (state.pixel) {
+      $("#hls-tip")?.replaceChildren();
+      delete homeDrafts[1];
+      $("#shortcut").reset();
+      $("#bookmarks-bar").replaceChildren();
+      $("#popup").replaceChildren();
+      $("output").hidden = true;
+      $("output").textContent = "";
+      clearTimeout(clockTimer);
+      homeData = undefined;
+    } else
+      homeDrafts[0] = {
+        query: $(".search input")?.value || "",
+        scroll: $(".modules")?.scrollTop || 0,
+      };
     drawer.render({ key: "" });
     if (!state.pixel) island.finish();
     main.replaceChildren();
@@ -307,6 +318,7 @@ function render(s) {
   }
   state = s;
   updateIndicator();
+  applyPersonal(s);
   if (spaceChanged) {
     $(".logo img").src = s.pixel
       ? "generated/pixel-brand.png"
@@ -444,7 +456,25 @@ function home(items) {
   const mark = el("img");
   mark.src = state.pixel ? "generated/pixel-hls.png" : "generated/wordmark.png";
   mark.alt = "HLS";
-  heading.append(mark);
+  const mode = homeData.config.heading;
+  if (mode === "logo") heading.append(mark);
+  else {
+    heading.classList.add("hero-value");
+    if (mode === "date") heading.classList.add("hero-date");
+  }
+  heading.tabIndex = 0;
+  heading.role = "button";
+  heading.title = tr("Логотип, время или дата");
+  heading.onclick = () => {
+    if (!section.matches(".placing,.editing"))
+      editHome("heading", { logo: "time", time: "date", date: "logo" }[mode]);
+  };
+  heading.onkeydown = (e) => {
+    if (["Enter", " "].includes(e.key)) {
+      e.preventDefault();
+      heading.click();
+    }
+  };
   const form = el("form", null, "search"),
     input = el("input");
   input.placeholder = tr("Поиск в интернете");
@@ -477,7 +507,9 @@ function home(items) {
     let timer;
     open.onpointerenter = () => {
       if (state.settings.turbo)
-        timer = setTimeout(() => send("warm", link.url), 140);
+        timer = setTimeout(() => {
+          if (open.isConnected) send("warm", link.url);
+        }, 140);
     };
     open.onpointerleave = () => clearTimeout(timer);
     const remove = button(
@@ -807,6 +839,12 @@ function settings(grants, previous) {
 const homeDrafts = {};
 listen((topic, data) => {
   addressBox.receive(topic, data);
+  if (topic === "railClick" && !state?.pixel) {
+    const target = [...document.querySelectorAll("#rail button")].find(
+      (b) => (b.dataset.action || b.id) === data,
+    );
+    target?.click();
+  }
   if (topic === "updateStatus" && state?.update) {
     state.update = data;
     updateIndicator();

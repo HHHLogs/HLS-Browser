@@ -59,6 +59,7 @@ class AmbientController {
       attributeFilter: ["open"],
     });
     effects.addEventListener("change", update);
+    document.addEventListener("visibilitychange", update);
     window.addEventListener("resize", () => this.resize());
   }
   sync() {
@@ -67,6 +68,7 @@ class AmbientController {
     const prefs = state?.settings;
     const live =
       home &&
+      !document.hidden &&
       !effects.instant &&
       !this.root.dataset.transition &&
       !this.root.hasAttribute("data-shifting") &&
@@ -96,7 +98,7 @@ class AmbientController {
     if (ambient) home.dataset.ambient = theme;
     this.trail = trail ? new CursorStarTrail() : null;
     home.onpointermove = (e) => {
-      if (theme !== "dark") return;
+      if (theme !== "dark" || (!this.engine && !this.trail)) return;
       const x = e.clientX,
         y = e.clientY - this.top;
       if (this.engine) {
@@ -118,7 +120,12 @@ class AmbientController {
     if (!this.canvas) return;
     const r = this.parent.getBoundingClientRect();
     this.top = r.top;
-    const scale = Math.min(1, Math.sqrt(1250000 / (r.width * r.height)));
+    const scale = Math.min(
+      1,
+      Math.sqrt(
+        (state?.softwareGraphics ? 520000 : 1000000) / (r.width * r.height),
+      ),
+    );
     this.canvas.width = Math.ceil(r.width * scale);
     this.canvas.height = Math.ceil(r.height * scale);
     this.ctx.scale(scale, scale);

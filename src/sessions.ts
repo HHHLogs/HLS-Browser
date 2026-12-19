@@ -18,6 +18,7 @@ export class Context {
   ) {
     const s = (this.session = session.fromPartition(
       incognito ? randomUUID() : "persist:hls",
+      incognito ? { cache: false } : undefined,
     ));
     s.setPermissionCheckHandler((wc, p, url) =>
       allowed(profile.grants, url, p, wc?.getURL()),
@@ -72,7 +73,15 @@ export class Context {
       this.session.webRequest.onBeforeRequest(null);
       this.session.setPermissionRequestHandler((_w, _p, cb) => cb(false));
       this.session.setPermissionCheckHandler(() => false);
-      void this.session.clearData().catch(console.error);
+      this.listeners.clear();
+      const s = this.session;
+      void Promise.allSettled([
+        s.clearData(),
+        s.clearCache(),
+        s.clearAuthCache(),
+        s.clearHostResolverCache(),
+        s.closeAllConnections(),
+      ]);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { IslandView } from "./island-view";
 import { createUpdater, startInstaller } from "./update-windows";
 import { changesUrl, type Updates } from "./updates";
 import { shortcut } from "./shortcuts";
@@ -8,7 +9,7 @@ import { changeZoom } from "./zoom";
 import { exportPage, pageMenu } from "./page-actions";
 import { Fullscreen } from "./fullscreen";
 import { ExtensionManager } from "./extensions";
-import { defaultHome, changeHome } from "./home";
+import { defaultHome, changeHome, wallpapers } from "./home";
 import {
   app,
   BrowserWindow,
@@ -26,7 +27,7 @@ import { Context } from "./sessions";
 import { permissions } from "./permissions";
 import { Tabs } from "./tabs";
 import { requestDefaultBrowser } from "./default-browser";
-import { change, Profile, systemLanguage } from "./settings";
+import { appearance, change, Profile, systemLanguage } from "./settings";
 import { type Link, remember } from "./library";
 import {
   unbookmarkedTabs,
@@ -70,10 +71,20 @@ function privateContext(source: Profile) {
   };
   return new Context(profile, true);
 }
+let memorySample = { time: 0, used: 0 };
 function snapshot() {
   if (exiting) return;
-  const open = [...windows].filter((b) => !b.ctx.incognito && b.tabs.active);
+  const open = [...windows].filter((b) => !b.base.incognito && b.tabs.active);
   if (open.length) {
+    // Loading, audio and title events do not usually change persisted tab data.
+    const { windows: saved, settings } = regular.profile;
+    if (
+      settings.restore
+        ? saved.length === open.length &&
+          open.every((b, i) => b.matches(saved[i]))
+        : !saved.length
+    )
+      return;
     regular.profile.windows = regular.profile.settings.restore
       ? open.map((b) => b.save())
       : [];
@@ -105,7 +116,10 @@ export async function launch() {
   night = new NightModeController(profile.settings, () => {
     profile.schedule();
     // Only update shell state. Rebuilding a page here would discard input and scroll.
-    for (const browser of windows) browser.render();
+    for (const browser of windows) {
+      browser.tabs.layout();
+      browser.render();
+    }
   });
   night.check();
   powerMonitor.on("resume", () => night.check());
@@ -167,30 +181,81 @@ export class Browser {
   }
   tabs: Tabs;
   private standard: Tabs;
-  private pixel: Tabs;
+  private rail = new IslandView(this.win, (id) => {
+    if (!this.inPixel && !this.base.profile.settings.collapsed) {
+      this.win.webContents.focus();
+      this.send("railClick", id);
+    }
+  });
+  private pixel?: Tabs;
+  get ctx() {
+    return this.tabs.ctx;
+  }
+  private createTabs(ctx: Context, pixel: boolean) {
+    let pending = false;
+    const space = new Tabs(
+      this.win,
+      ctx,
+      (w) => this.bind(w),
+      () => {
+        if (pending) return;
+        pending = true;
+        setImmediate(() => {
+          pending = false;
+          if (!windows.has(this)) return;
+          if (!pixel) snapshot();
+          if (this.tabs === space) this.render();
+        });
+      },
+      pixel,
+      pixel
+        ? undefined
+        : (v, y, h) => this.rail.sync(v, ctx.profile.settings, y, h),
+    );
+    return space;
+  }
   private get inPixel() {
     return this.tabs === this.pixel;
   }
-  save() {
-    return {
-      ...this.standard.save(),
-      ...(this.pixel.items.length
-        ? { pixel: this.pixel.save(), inPixel: this.inPixel }
-        : {}),
-    };
+  matches(saved: Profile["windows"][number]) {
+    return this.standard.matches(saved);
   }
-  // Only the active set may attach native child views. Inactive sets
-  // retain their actual Chromium documents and navigation stacks.
+  save() {
+    return this.standard.save();
+  }
+
+  // Pixel owns a fresh memory partition and profile on each entry. Only
+  // Standard can survive the switch or participate in session restoration.
+  private destroyPixel() {
+    const space = this.pixel;
+    if (!space) return;
+    this.pixel = undefined;
+    space.ctx.listeners.delete(this.refresh);
+    space.clearClosed();
+    for (const tab of space.items.splice(0)) space.dispose(tab);
+    space.ctx.dispose();
+  }
   private switchSpace(animated: boolean) {
     this.dismissSuggestions();
+    this.addressList.dispose();
     this.panel = "";
+    this.settingsTarget = undefined;
+    this.ctx.listeners.delete(this.refresh);
     this.tabs.suspend();
-    this.tabs = this.inPixel ? this.standard : this.pixel;
+    if (this.inPixel) {
+      this.tabs = this.standard;
+      this.destroyPixel();
+      this.standard.syncZoom();
+    } else {
+      const context = privateContext(this.base.profile);
+      context.profile.settings.bookmarkBar = false;
+      this.pixel = this.createTabs(context, true);
+      this.tabs = this.pixel;
+    }
+    this.ctx.listeners.add(this.refresh);
     this.tabs.covered = animated;
-    this.tabs.setSidebarWidth(
-      this.inPixel || this.ctx.profile.settings.collapsed ? 0 : 64,
-    );
     this.tabs.activate();
+    this.send("icons", this.ctx.profile.icons);
     this.refresh();
     this.send("switched");
     snapshot();
@@ -326,35 +391,14 @@ export class Browser {
     } else this.render();
   }
   constructor(
-    readonly ctx: Context,
+    readonly base: Context,
     saved?: Profile["windows"][number],
   ) {
     const { win } = this,
       w = win.webContents;
-    // Collapse repeated title/loading events before serializing tab state.
-    let pending = false;
-    const create = (pixel: boolean) =>
-      new Tabs(
-        win,
-        ctx,
-        (w) => this.bind(w),
-        () => {
-          if (pending) return;
-          pending = true;
-          setImmediate(() => {
-            pending = false;
-            if (windows.has(this)) {
-              snapshot();
-              this.render();
-            }
-          });
-        },
-        pixel,
-      );
-    this.standard = create(false);
-    this.pixel = create(true);
+    const ctx = base;
+    this.standard = this.createTabs(ctx, false);
     this.tabs = this.standard;
-    this.pixel.visible = false;
     if (!ctx.incognito && ctx.profile.welcomeStep !== null && !wizard)
       wizard = this;
     windows.add(this);
@@ -371,7 +415,7 @@ export class Browser {
           { role: "selectAll" },
         ]).popup({ window: win });
     });
-    w.on("did-finish-load", () => this.send("icons", ctx.profile.icons));
+    w.on("did-finish-load", () => this.send("icons", this.ctx.profile.icons));
     w.on("render-process-gone", () => {
       this.addressList.dispose();
       this.pendingDialog?.(false);
@@ -388,12 +432,15 @@ export class Browser {
     win.on("unmaximize", () => this.render());
     win.on("close", (event) => {
       const hasTransfers =
-        ctx.listeners.size === 1 && ctx.downloads.summary.count > 0;
+        ((ctx.incognito ||
+          ![...windows].some((b) => b !== this && b.base === ctx)) &&
+          ctx.downloads.summary.count > 0) ||
+        !!this.pixel?.ctx.downloads.summary.count;
       if (
         !exiting &&
         !this.confirmedClose &&
         (hasTransfers ||
-          this.standard.items.length + this.pixel.items.length > 1) &&
+          this.standard.items.length + (this.pixel?.items.length ?? 0) > 1) &&
         wizard !== this
       ) {
         event.preventDefault();
@@ -416,18 +463,14 @@ export class Browser {
       if (wizard === this) wizard = undefined;
       windows.delete(this);
       ctx.listeners.delete(this.refresh);
-      for (const space of [this.standard, this.pixel])
-        for (const tab of space.items) space.dispose(tab);
+      this.rail.dispose();
+      this.destroyPixel();
+      for (const tab of this.standard.items) this.standard.dispose(tab);
       ctx.dispose();
       snapshot();
     });
     void w.loadFile(path.join(__dirname, "../ui/index.html"));
     this.standard.restore(saved);
-    this.pixel.restore(saved?.pixel);
-    if (saved?.inPixel && wizard !== this && this.pixel.active) {
-      this.standard.visible = false;
-      this.tabs = this.pixel;
-    }
     if (wizard === this && this.tabs.active?.url) this.tabs.add();
     else this.tabs.activate();
   }
@@ -447,6 +490,7 @@ export class Browser {
     this.send("state", {
       ...this.tabs.state(),
       pixel: this.inPixel,
+      wallpaper: this.inPixel ? "auto" : p.studio.wallpaper,
       extensions: incognito ? [] : addons.list(),
       welcomeStep: wizard === this ? p.welcomeStep : null,
       incognito,
@@ -492,8 +536,7 @@ export class Browser {
       return;
     }
     if (page === "zoom") {
-      this.standard.syncZoom();
-      this.pixel.syncZoom();
+      this.tabs.syncZoom();
       this.render();
       page = "settings";
     }
@@ -505,14 +548,19 @@ export class Browser {
       this.panel = "";
       this.panelData();
     }
-    if (page === "island")
+    if (page === "island") {
+      this.tabs.layout();
       return this.send("island", !this.ctx.profile.settings.collapsed);
+    }
     if (
       page === "history" &&
       !this.tabs.active?.url &&
       this.tabs.active?.page === "home"
     ) {
       if (this.panel === page) this.panelData();
+      const config = this.ctx.profile.studio;
+      if (!config.layout.includes("recent") || config.hidden.includes("recent"))
+        return;
       page = "home";
     }
     if (page && this.tabs.active?.page !== page) {
@@ -523,7 +571,13 @@ export class Browser {
     this.render();
     if (!page && this.ctx.profile.settings.bookmarkBar)
       this.send("bookmarkStrip", bookmarkStrip(this.ctx.profile));
-    if (this.panel && (!page || this.panel === page)) this.panelData();
+    if (
+      this.panel &&
+      (!page ||
+        this.panel === page ||
+        (this.panel === "themes" && page === "home"))
+    )
+      this.panelData();
     const t = this.tabs.active;
     if (!t || t.url) return;
     const p = this.ctx.profile;
@@ -624,7 +678,7 @@ export class Browser {
   menu() {
     const items = [
       ["new", "Новая вкладка", "Ctrl+T"],
-      ["window", "Новое окно", "Ctrl+N"],
+      ...(!this.inPixel ? [["window", "Новое окно", "Ctrl+N"]] : []),
       ["private", "Приватное окно", "Ctrl+Shift+N"],
       ["reopen", "Открыть закрытую вкладку", "Ctrl+Shift+T"],
       ...(this.tabs.recentlyClosed().length
@@ -766,7 +820,6 @@ export class Browser {
         "in",
         "out",
         "reset",
-        "islandWidth",
         "panelWidth",
         "hideSuggestions",
         "setting",
@@ -814,7 +867,6 @@ export class Browser {
         "welcome",
         "defaultBrowser",
         "setting",
-        "islandWidth",
         "memory",
       ].includes(action)
     )
@@ -892,7 +944,11 @@ export class Browser {
       case "updateInstall": {
         if (ctx.incognito || !updater?.ready || exiting) return;
         const busy = () =>
-          [...windows].some((b) => b.ctx.downloads.summary.count > 0);
+          [...windows].some(
+            (b) =>
+              b.base.downloads.summary.count > 0 ||
+              b.ctx.downloads.summary.count > 0,
+          );
         const warning =
           "Дождитесь завершения загрузок во всех окнах перед установкой.";
         if (busy()) return this.send("notice", warning);
@@ -1011,6 +1067,7 @@ export class Browser {
       case "quit":
         return win.close();
       case "window":
+        if (this.inPixel) return x.add();
         return new Browser(ctx.incognito ? privateContext(p) : regular);
       case "private":
         return new Browser(privateContext(p));
@@ -1058,11 +1115,19 @@ export class Browser {
           ],
         );
       case "memory": {
-        const used =
-          app
-            .getAppMetrics()
-            .reduce((sum, m) => sum + m.memory.workingSetSize, 0) / 1024;
-        return this.send("memory", { used, total: totalmem() / 1048576 });
+        const now = Date.now();
+        if (now - memorySample.time >= 2000)
+          memorySample = {
+            time: now,
+            used:
+              app
+                .getAppMetrics()
+                .reduce((sum, m) => sum + m.memory.workingSetSize, 0) / 1024,
+          };
+        return this.send("memory", {
+          used: memorySample.used,
+          total: totalmem() / 1048576,
+        });
       }
       case "background": {
         const link = p[linksKey].find((l) => l.url === a);
@@ -1194,6 +1259,7 @@ export class Browser {
       case "openWindow":
       case "openPrivate": {
         if (typeof a !== "string" || !web(a)) return;
+        if (this.inPixel) return x.add(a);
         const destination = new Browser(
           action === "openPrivate" || ctx.incognito
             ? privateContext(p)
@@ -1392,6 +1458,19 @@ export class Browser {
       case "copyUrl":
         if (typeof a === "string" && web(a)) clipboard.writeText(a);
         return;
+      case "appearance":
+        if (this.inPixel || this.panel !== "themes") return;
+        if (a === "reset") {
+          Object.assign(s, appearance);
+          p.studio.wallpaper = "auto";
+        } else if (a === "preset" && wallpapers.includes(b?.wallpaper)) {
+          changeHome(p.studio, "wallpaper", b.wallpaper);
+          change(s, "accent", b.accent);
+        } else if (a === "wallpaper") changeHome(p.studio, "wallpaper", b);
+        else if (typeof a === "string" && Object.hasOwn(appearance, a))
+          change(s, a, b);
+        else return;
+        return ctx.update();
       case "wallpaperError":
         return this.ask(
           "Не удалось сохранить фон. Выберите PNG, JPEG или WebP до 20 МБ.",
@@ -1493,6 +1572,7 @@ export class Browser {
             "settings",
             "extensions",
             "overview",
+            "themes",
             "studio",
           ].includes(a)
         )
@@ -1507,9 +1587,6 @@ export class Browser {
           x.layout();
         }
         return;
-      case "islandWidth":
-        if (!this.inPixel) x.setSidebarWidth(a);
-        return;
       case "toggleIsland":
         if (this.inPixel) return;
         s.collapsed = !s.collapsed;
@@ -1522,7 +1599,7 @@ export class Browser {
         );
       case "setting":
         if (typeof a === "string" && Object.hasOwn(nightDefaults, a)) {
-          if (wizard !== this) night.set(a, b);
+          if (!this.inPixel && wizard !== this) night.set(a, b);
           return;
         }
         if (a === "checkUpdates") {
@@ -1569,8 +1646,7 @@ export class Browser {
         if (a === "history") {
           for (const browser of windows)
             if (browser.ctx === ctx) {
-              browser.standard.clearClosed();
-              browser.pixel.clearClosed();
+              browser.tabs.clearClosed();
               browser.dismissSuggestions();
               browser.send("icons", {});
             }

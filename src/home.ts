@@ -1,5 +1,14 @@
 import { web } from "./navigation";
 
+export const wallpapers = [
+  "auto",
+  "morning",
+  "landscape",
+  "jade",
+  "iris",
+  "rose",
+  "amber",
+];
 export const modules = [
   "logo",
   "search",
@@ -17,6 +26,8 @@ export function defaultHome() {
     hidden: [] as string[],
     wide: modules.slice(0, 3),
     pins: [] as string[],
+    positions: {} as Record<string, [number, number]>,
+    heading: "logo",
     format24: true,
     blur: 0,
     dim: 0,
@@ -33,6 +44,25 @@ export function changeHome(config: Home, key: string, value: unknown) {
     Array.isArray(value)
   )
     config[key] = [...new Set(value.filter((i) => modules.includes(i)))];
+  if (
+    key === "heading" &&
+    typeof value === "string" &&
+    ["logo", "time", "date"].includes(value)
+  )
+    config.heading = value;
+  if (key === "positions" && value && typeof value === "object") {
+    const result: Home["positions"] = {};
+    for (const [id, xy] of Object.entries(value)) {
+      if (
+        modules.includes(id) &&
+        Array.isArray(xy) &&
+        xy.length === 2 &&
+        xy.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)
+      )
+        result[id] = [xy[0], xy[1]];
+    }
+    config.positions = result;
+  }
   if (key === "pins" && Array.isArray(value))
     config.pins = value
       .filter((v) => typeof v === "string" && web(v))
@@ -43,7 +73,7 @@ export function changeHome(config: Home, key: string, value: unknown) {
   if (
     key === "wallpaper" &&
     typeof value === "string" &&
-    ["auto", "morning", "landscape", "custom"].includes(value)
+    (wallpapers.includes(value) || value === "custom")
   )
     config.wallpaper = value;
   if (

@@ -79,6 +79,10 @@ async function run() {
     ui("window.hls.send(..." + JSON.stringify(args) + ")");
   const click = (s) =>
     ui("document.querySelector(" + JSON.stringify(s) + ").click()");
+  const dropdown = () =>
+    win.contentView.children.find((v) =>
+      v.webContents.getURL().endsWith("/suggestions.html"),
+    );
   const guest = () => win.contentView.children[0]?.webContents;
   const page = async (name) =>
     check(
@@ -144,13 +148,13 @@ async function run() {
     await check("second window closed", () => second.isDestroyed());
     await click("header .logo");
     await wait(
-      "Pixel space with shared bookmarks",
-      'state.pixel&&!!$(".start")&&$(".bookmark-scroll").innerText.includes("Астрономия")',
+      "Pixel space without personal bookmarks",
+      'state.pixel&&state.incognito&&!!$(".start")&&$("#bookmarks-bar").hidden',
     );
     await go("/one");
-    await wait("site zoom in other space", "state.zoom===120");
+    await wait("Pixel starts with isolated zoom", "state.zoom===100");
     assert.equal(win.contentView.children[0].getBounds().x, 0);
-    assert.equal(win.contentView.children[0].getBounds().y, 124);
+    assert.equal(win.contentView.children[0].getBounds().y, 92);
     const pixelPage = guest();
     win.focus();
     key(pixelPage, "L", ["control"]);
@@ -160,23 +164,20 @@ async function run() {
     );
     await w.insertText("Космос");
     await wait(
-      "local Pixel bookmark completions",
-      '!$("#suggestions").hidden&&$("#suggestions").children.length===2',
+      "Pixel excludes personal completions",
+      '!$("#suggestions").hidden&&$("#suggestions").children.length===1',
     );
     await check("Pixel native suggestion overlay", async () =>
       win.contentView.children[1]?.webContents.executeJavaScript(
-        'document.documentElement.dataset.theme==="pixel"&&document.body.innerText.includes("Bookmarks")',
+        'document.documentElement.dataset.theme==="pixel"&&!document.body.innerText.includes("Bookmarks")',
       ),
     );
     key(w, "Escape");
-    await check(
-      "native layer released after escape",
-      () => win.contentView.children.length === 1,
-    );
+    await check("native layer released after escape", () => !dropdown());
     await click("header .logo");
     await page("/two");
     assert.equal(guest().id, first.id);
-    assert(!pixelPage.isDestroyed());
+    assert(pixelPage.isDestroyed());
     await send("private");
     await check("private window", findOther);
     const privateWin = findOther();
@@ -209,7 +210,7 @@ async function run() {
     await ui('$("#url").focus();$("#url").select()');
     await w.insertText("Космос");
     assert(await ui('$("#suggestions").hidden&&$("#url").value==="Космос"'));
-    assert.equal(win.contentView.children.length, 1);
+    assert(!dropdown());
     assert.deepEqual(errors, [], "after restart");
     return;
   }
@@ -230,11 +231,8 @@ async function run() {
   const before = win.contentView.children[0].getBounds();
   const total = requests.length;
   await type("Атлас");
-  await check(
-    "native layer over web page",
-    () => win.contentView.children.length === 2,
-  );
-  const view = win.contentView.children[1].webContents;
+  await check("native layer over web page", () => !!dropdown());
+  const view = dropdown().webContents;
   await check("rendered history row", () =>
     view.executeJavaScript('document.body.innerText.includes("звёздного")'),
   );
@@ -254,18 +252,15 @@ async function run() {
     "escape keeps typed input",
     '$("#url").value==="Атлас"&&$("#suggestions").hidden',
   );
-  await check("overlay removed", () => win.contentView.children.length === 1);
+  await check("overlay removed", () => !dropdown());
   assert.equal(guest().id, contents.id);
   await type("Атлас");
-  await check("second show", () => win.contentView.children.length === 2);
+  await check("second show", () => !!dropdown());
   await pause(150);
   for (const type of ["mouseDown", "mouseUp"])
     view.sendInputEvent({ type, x: 45, y: 74, button: "left", clickCount: 1 });
   await page("/one");
-  await check(
-    "click closes dropdown",
-    () => win.contentView.children.length === 1,
-  );
+  await check("click closes dropdown", () => !dropdown());
   await send("new");
   await wait("fresh tab", '!!$(".start")');
   await type("Планеты");

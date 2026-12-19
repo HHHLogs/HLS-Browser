@@ -40,10 +40,28 @@ type Closed = Omit<Tab, "view" | "error"> & {
   index: number;
   trail?: Trail;
 };
-const SIDEBAR_WIDTH = 64;
+
 export class Tabs extends Workspace<Tab> {
   private seq = 0;
   visible = true;
+  matches(saved?: SavedSpace) {
+    if (
+      !saved ||
+      this.items.length !== saved.urls.length ||
+      this.items[saved.index] !== this.active
+    )
+      return false;
+    return this.items.every((tab, i) => {
+      const options = saved.options?.[i];
+      return (
+        tab.url === saved.urls[i] &&
+        options?.page === tab.page &&
+        options.pinned === tab.pinned &&
+        options.group === tab.group &&
+        options.muted === tab.muted
+      );
+    });
+  }
   save(): SavedSpace {
     return {
       ...this.snapshot(),
@@ -140,28 +158,19 @@ export class Tabs extends Workspace<Tab> {
   covered = false;
   fullscreenInset?: number;
   panelWidth = 0;
-  private sidebarWidth: number;
-  setSidebarWidth(width: number) {
-    if (
-      !Number.isInteger(width) ||
-      width < 0 ||
-      width > SIDEBAR_WIDTH ||
-      width === this.sidebarWidth
-    )
-      return;
-    this.sidebarWidth = width;
-    if (this.shown) this.layout();
-  }
   constructor(
     readonly win: BrowserWindow,
     readonly ctx: Context,
     readonly bind: (w: WebContents) => void,
     readonly changed: () => void,
     readonly pixel = false,
+    private overlay?: (
+      guest: WebContentsView | undefined,
+      offset: number,
+      total: number,
+    ) => void,
   ) {
     super();
-    this.sidebarWidth =
-      pixel || ctx.profile.settings.collapsed ? 0 : SIDEBAR_WIDTH;
   }
   get current() {
     return this.active?.view?.webContents;
@@ -201,8 +210,11 @@ export class Tabs extends Workspace<Tab> {
     const view =
       !this.visible || this.active?.error ? undefined : this.active?.view;
     if (this.shown !== view) {
-      if (this.shown) this.win.contentView.removeChildView(this.shown);
-      if (view) this.win.contentView.addChildView(view);
+      if (this.shown) {
+        this.shown.setVisible(false);
+        this.win.contentView.removeChildView(this.shown);
+      }
+      if (view) this.win.contentView.addChildView(view, 0);
       this.shown = view;
     }
     const [width, height] = this.win.getContentSize();
@@ -210,12 +222,19 @@ export class Tabs extends Workspace<Tab> {
     const x =
       this.fullscreenInset !== undefined
         ? 0
-        : Math.max(this.sidebarWidth, Math.min(this.panelWidth, width - 200));
+        : Math.min(this.panelWidth, width - 200);
     const y =
       this.fullscreenInset ??
       92 +
         (this.ctx.profile.settings.bookmarkBar ? 32 : 0) +
         (this.finding ? 36 : 0);
+    this.overlay?.(
+      !x && !this.covered && this.fullscreenInset === undefined
+        ? view
+        : undefined,
+      y,
+      height,
+    );
     view?.setBounds({
       x,
       y,
@@ -275,6 +294,7 @@ export class Tabs extends Workspace<Tab> {
     const view = t.view;
     t.view = undefined;
     if (this.shown === view && view) {
+      this.overlay?.(undefined, 0, 0);
       this.win.contentView.removeChildView(view);
       this.shown = undefined;
     }

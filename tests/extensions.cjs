@@ -193,6 +193,16 @@ async function run() {
     await wait("turbo", "effects.turbo");
     await click(".logo");
     await wait("Pixel", "state.pixel&&!pixelSwitch.pending");
+    await wait(
+      "Pixel isolation",
+      "state.incognito&&state.extensions.length===0",
+    );
+    await page(false);
+    await click(".logo");
+    await wait(
+      "regular extensions restored",
+      "!state.pixel&&!pixelSwitch.pending&&state.extensions.length===1",
+    );
     await page(true);
     await manage();
     await ui('send("private")');

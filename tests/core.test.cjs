@@ -513,3 +513,60 @@ test("shortcuts support Cyrillic layouts without intercepting AltGr or composing
   assert.equal(shortcut({ key: "F3", shift: true }, true), "findPrevious");
   assert.equal(shortcut({ control: true, key: "constructor" }, false), "");
 });
+
+test("legacy Pixel workspace is discarded without changing regular session data", async (t) => {
+  const { readFile, writeFile } = require("node:fs/promises");
+  const folder = await mkdtemp(path.join(tmpdir(), "migration-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, "profile.json");
+  const profile = new Profile(file);
+  await profile.flush();
+  const data = JSON.parse(await readFile(file, "utf8"));
+  const standard = { urls: ["https://example.org/"], index: 0 };
+  data.windows = [
+    {
+      ...standard,
+      inPixel: true,
+      pixel: { urls: ["https://private.invalid/"], index: 0 },
+    },
+  ];
+  data.pixelStudio = { notes: "secret-private" };
+  data.pixelShortcuts = [{ url: "https://private.invalid/" }];
+  await writeFile(file, JSON.stringify(data));
+  const loaded = new Profile(file);
+  await loaded.load();
+  assert.deepEqual(loaded.windows, [standard]);
+  assert.equal(loaded.pixelStudio.notes, "");
+  await loaded.flush();
+  assert.doesNotMatch(
+    await readFile(file, "utf8"),
+    /private\.invalid|secret-private|pixelStudio|pixelShortcuts|inPixel/,
+  );
+});
+
+test("theme values and widget coordinates must be valid before persistence", () => {
+  const { defaultHome, changeHome } = require("../dist/home");
+  const cfg = defaultHome();
+  changeHome(cfg, "positions", {
+    search: [0, 0.45],
+    notes: [1, 1],
+    tasks: [-1, 2],
+    unknown: [0, 0],
+    logo: [NaN, 0],
+  });
+  assert.deepEqual(cfg.positions, { search: [0, 0.45], notes: [1, 1] });
+  changeHome(cfg, "heading", "time");
+  changeHome(cfg, "heading", "unknown");
+  assert.equal(cfg.heading, "time");
+  const s = new Profile().settings;
+  for (const [key, value] of Object.entries({
+    accent: "#ff5588",
+    font: "serif",
+    tabStyle: "pill",
+    searchStyle: "soft",
+  })) {
+    change(s, key, value);
+    change(s, key, "url(https://invalid.example)");
+    assert.equal(s[key], value);
+  }
+});

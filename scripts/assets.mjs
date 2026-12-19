@@ -5,7 +5,7 @@ import pngToIco from "png-to-ico";
 const output = "ui/generated";
 await mkdir(output, { recursive: true });
 const names =
-  "pause folder bookmark-plus pin volume-2 volume-x house arrow-left arrow-right rotate-cw search ellipsis-vertical chevron-down chevron-right chevron-left layout-grid clock bookmark download puzzle settings cpu shield-check zap gamepad-2 plus x minus square copy globe check arrow-up-right sliders-horizontal pencil trash-2 grip-vertical eye eye-off arrow-up arrow-down maximize-2 minimize-2".split(
+  "palette pause folder bookmark-plus pin volume-2 volume-x house arrow-left arrow-right rotate-cw search ellipsis-vertical chevron-down chevron-right chevron-left layout-grid clock bookmark download puzzle settings cpu shield-check zap gamepad-2 plus x minus square copy globe check arrow-up-right sliders-horizontal pencil trash-2 grip-vertical eye eye-off arrow-up arrow-down maximize-2 minimize-2".split(
     " ",
   );
 const symbols = await Promise.all(
@@ -76,3 +76,33 @@ for (const name of ["bing", "google-icon", "duckduckgo", "yandex-ru"]) {
 const dictionary = await readFile("ui/en.json", "utf8");
 await writeFile(output + "/locale.js", "const english=" + dictionary + ";");
 await import("./pixel-assets.mjs");
+
+// Reuse the real rail markup and animation in the transparent native overlay.
+const island = (await readFile("ui/index.html", "utf8")).match(
+  /<aside id="island"[\s\S]+?<\/aside>/,
+)[0];
+await writeFile(
+  output + "/island.html",
+  `<!doctype html>
+<html class="native-island"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'">
+${["style", "light", "night", "shell", "personal"].map((name) => '<link rel="stylesheet" href="../' + name + '.css">').join("")}
+</head><body><svg width="0" height="0" aria-hidden="true">${symbols.join("")}</svg>${island}
+<script src="locale.js"></script><script src="../island.js"></script><script src="../island-view.js"></script></body></html>`,
+);
+
+// Ship compressed backgrounds and separate thumbnails so opening Themes
+// doesn't decode four full-resolution landscapes.
+for (const name of ["jade", "iris", "rose", "amber", "morning", "landscape"]) {
+  const bundled = ["landscape", "morning"].includes(name);
+  const source = sharp(
+    bundled ? "ui/" + name + ".png" : "assets/wallpapers/" + name + ".png",
+  );
+  await source
+    .clone()
+    .resize(320, 170)
+    .webp({ quality: 80 })
+    .toFile(output + "/" + name + "-small.webp");
+  if (!bundled)
+    await source.webp({ quality: 91 }).toFile(output + "/" + name + ".webp");
+}

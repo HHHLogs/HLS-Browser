@@ -30,3 +30,4 @@ run("tests/pixel.cjs", ["pixel", "pixelReduced"]);
 run("tests/extensions.cjs", ["install", "disabled", "restore", "removed"]);
 run("tests/everyday.cjs", ["daily", "dailyRestart"]);
 run("tests/update-ui.cjs", ["update", "updateRestart"]);
+run("tests/personal.cjs", ["look", "lookRestore"]);

@@ -98,6 +98,29 @@ async function run() {
         '[...document.querySelectorAll("aside a")].every(a=>document.querySelector(a.hash))',
       ),
     );
+    const dates = await ui(
+      '[...document.querySelectorAll("article time")].map(e=>e.dateTime)',
+    );
+    const expected = [
+      ...readFileSync(join(__dirname, "..", "CHANGELOG.md"), "utf8").matchAll(
+        /^## (.+) · (\d{4}-\d{2}-\d{2})$/gm,
+      ),
+    ];
+    assert.deepEqual(dates, [...new Set(expected.map((m) => m[2]))]);
+    assert.equal(
+      await ui('document.querySelectorAll("aside a").length'),
+      dates.length,
+    );
+    assert.deepEqual(
+      await ui(
+        '[...document.querySelectorAll("article h2")].map(n=>n.firstChild.textContent)',
+      ),
+      expected.map((m) => m[1]),
+    );
+    assert.equal(
+      await ui('document.querySelectorAll("article h2 span").length'),
+      1,
+    );
     for (const width of [1280, 375, 320]) {
       w.setContentSize(width, 800);
       await delay(120);

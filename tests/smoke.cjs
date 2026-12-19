@@ -251,11 +251,11 @@ async function test() {
     assert.equal(await ui("state.tabs.length"), originalCount);
   }
   await until(
-    () => win.contentView.children[0].getBounds().x === 64,
+    () => win.contentView.children[0].getBounds().x === 0,
     "drawer released space",
   );
   assert.equal(win.contentView.children[0].getBounds().y, 92);
-  assert.equal(win.contentView.children[0].getBounds().x, 64);
+  assert.equal(win.contentView.children[0].getBounds().x, 0);
   await ui('document.querySelector("#collapse").click()');
   await until(
     () => win.contentView.children[0].getBounds().x === 0,
@@ -263,10 +263,33 @@ async function test() {
   );
   await ui('document.querySelector("#collapse").click()');
   await until(
-    () => win.contentView.children[0].getBounds().x === 64,
+    () => win.contentView.children[0].getBounds().x === 0,
     "expanded rail",
   );
   await until(() => islandAt("open"), "island open over live page");
+  const rail = () => win.contentView.children[1]?.webContents;
+  await until(
+    () =>
+      rail() &&
+      !rail().isLoading() &&
+      rail().executeJavaScript(
+        'document.querySelector("#island")?.dataset.phase==="open"',
+      ),
+    "native island above page",
+  );
+  await rail().executeJavaScript(
+    'document.querySelector("[data-action=themes]").click()',
+  );
+  await until(
+    () => ui('drawer.key==="themes"&&!!$(".scenes")'),
+    "native theme control",
+  );
+  await ui('$(".drawer-close").click()');
+  await until(
+    () => win.contentView.children[0].getBounds().x === 0,
+    "release themes",
+  );
+
   assert.equal(win.contentView.children[0].webContents.id, guest.id);
   assert.equal(
     await guest.executeJavaScript("window.islandMarker"),

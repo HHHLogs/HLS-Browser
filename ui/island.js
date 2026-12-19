@@ -11,10 +11,10 @@ function createIsland(send) {
   const smallDevice =
     navigator.hardwareConcurrency <= 2 || navigator.deviceMemory <= 2;
   const duration = 600;
-  const main = document.querySelector("main");
+
   let height = root.clientHeight;
   const center = root.clientWidth / 2;
-  let progress, target, frame, lastTime, inset;
+  let progress, target, frame, lastTime;
   let buttons = [];
   const smooth = (from, to, x) => {
     const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
@@ -58,7 +58,7 @@ function createIsland(send) {
     path.setAttribute("d", outline(p));
     chevron.style.transform = "rotate(" + 180 * smooth(0.1, 0.8, p) + "deg)";
     for (const [index, button] of buttons.entries()) {
-      const start = 0.49 + index * 0.047;
+      const start = 0.45 + index * 0.047;
       const amount = smooth(start, start + 0.175, p);
       button.inert = amount < 0.7;
       button.style.opacity = String(amount);
@@ -68,13 +68,6 @@ function createIsland(send) {
           : `translateY(${(amount - 1) * 12}px) scale(${0.82 + 0.18 * amount})`;
     }
     rail.inert = !target;
-    // Only the beginning of the track changes the native guest bounds.
-    const width = Math.round(center * 2 * smooth(0, 0.27, p));
-    if (width !== inset) {
-      inset = width;
-      main.style.setProperty("--island-inset", width + "px");
-      send("islandWidth", width);
-    }
     root.dataset.phase =
       p === target
         ? target
@@ -101,8 +94,14 @@ function createIsland(send) {
     draw();
   }
   function setExpanded(expanded) {
-    toggle.title = tr(expanded ? "Свернуть панель" : "Развернуть панель");
     const next = Number(expanded);
+    if (
+      next === target &&
+      buttons.length ===
+        rail.childElementCount - Number(document.querySelector("#home").hidden)
+    )
+      return;
+    toggle.title = tr(expanded ? "Свернуть панель" : "Развернуть панель");
     const visible = Array.from(rail.querySelectorAll("button:not([hidden])"));
     const changed = visible.length !== buttons.length;
     buttons = visible;
@@ -139,7 +138,7 @@ function createIsland(send) {
     height = entry.contentRect.height;
     if (progress !== undefined) draw();
   }).observe(root);
-  logo.onclick = () => pixelSwitch.toggle();
+  if (logo) logo.onclick = () => pixelSwitch.toggle();
   toggle.onclick = () => send("toggleIsland");
   return { setExpanded, finish };
 }

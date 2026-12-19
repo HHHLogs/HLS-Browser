@@ -12,7 +12,14 @@ export function systemLanguage(locale: string): Language {
 }
 
 const english: Record<string, string> = require("../ui/en.json");
+export const appearance = {
+  accent: "#39aaff",
+  tabStyle: "standard",
+  searchStyle: "round",
+  font: "system",
+};
 export const defaults = {
+  ...appearance,
   ...nightDefaults,
   language: "ru" as Language,
   theme: "dark" as "dark" | "light",
@@ -40,6 +47,25 @@ export const defaults = {
 export type Settings = typeof defaults;
 export function change(settings: Settings, key: string, value: unknown) {
   readNightSetting(settings, key, value);
+  if (typeof value === "string") {
+    if (key === "accent" && /^#[0-9a-f]{6}$/i.test(value))
+      settings.accent = value;
+    if (
+      key === "tabStyle" &&
+      ["standard", "pill", "square", "line"].includes(value)
+    )
+      settings.tabStyle = value;
+    if (
+      key === "searchStyle" &&
+      ["round", "soft", "square", "line"].includes(value)
+    )
+      settings.searchStyle = value;
+    if (
+      key === "font" &&
+      ["system", "humanist", "serif", "mono"].includes(value)
+    )
+      settings.font = value;
+  }
   if (
     (key === "pixelDensity" || key === "pixelIntensity") &&
     typeof value === "number" &&
@@ -106,7 +132,7 @@ export class Profile {
   transfers: Transfer[] = [];
   grants: Record<string, string[]> = {};
   siteZoom: Record<string, number> = {};
-  windows: (SavedSpace & { pixel?: SavedSpace; inPixel?: boolean })[] = [];
+  windows: SavedSpace[] = [];
   private pending = Promise.resolve();
   private timer?: NodeJS.Timeout;
   constructor(private file?: string) {}
@@ -133,14 +159,15 @@ export class Profile {
         link.title = pageTitle(link.url, link.title);
       for (const [key, value] of Object.entries(data.studio || {}))
         changeHome(this.studio, key, value);
-      for (const [key, value] of Object.entries(data.pixelStudio || {}))
-        changeHome(this.pixelStudio, key, value);
-      if (Array.isArray(data.pixelShortcuts))
-        this.pixelShortcuts = data.pixelShortcuts.filter((l: Link) =>
-          web(l.url),
-        );
       this.icons = data.icons || {};
-      this.windows = data.windows;
+      // Migrate older snapshots without resurrecting their persistent Pixel space.
+      this.windows = (data.windows ?? []).map(
+        ({ urls, index, options }: SavedSpace) => ({
+          urls,
+          index,
+          ...(options ? { options } : {}),
+        }),
+      );
       this.grants = data.grants;
       for (const [origin, percent] of Object.entries(data.siteZoom ?? {}).slice(
         -300,
@@ -190,8 +217,6 @@ export class Profile {
         siteZoom: this.siteZoom,
         icons: this.icons,
         studio: this.studio,
-        pixelStudio: this.pixelStudio,
-        pixelShortcuts: this.pixelShortcuts,
         settings,
         history,
         bookmarks,

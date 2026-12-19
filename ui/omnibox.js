@@ -7,6 +7,7 @@ function setupOmnibox(input) {
     rows = [],
     selected = 0;
   function hide() {
+    typed = "";
     seq++;
     input.ariaExpanded = "false";
     input.removeAttribute("aria-activedescendant");

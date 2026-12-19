@@ -51,12 +51,8 @@ function renderLog(markdown) {
           timeZone: "UTC",
         })
         .replace(/\s*г\.$/, "");
-      // Keep previously published date anchors pointing to the original release.
-      const id = "v-" + date;
-      if (article?.date === date)
-        article.id +=
-          "-" + article.version.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-      article = { id, version: escape(version), date, label, groups: [] };
+      const slug = version.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      article = { date, version: escape(version), label, slug, groups: [] };
       releases.push(article);
       group = null;
     } else if (article && line.startsWith("### ")) {
@@ -73,16 +69,29 @@ function renderLog(markdown) {
     )
   )
     throw Error("Incomplete changelog");
-  const dates = releases
-    .map((r) => `<a href="#${r.id}">${r.label}<br>${r.version}</a>`)
+  // One card and one navigation entry per day. Keep the release sequence
+  // inside the card, including anchors used by previous same-day releases.
+  const days = new Map();
+  for (const release of releases) {
+    if (!days.has(release.date)) days.set(release.date, []);
+    days.get(release.date).push(release);
+  }
+  const dates = [...days]
+    .map(([date, items]) => `<a href="#v-${date}">${items[0].label}</a>`)
     .join("\n");
-  const entries = releases
+  const entries = [...days]
     .map(
-      (r, i) => `<article id="${r.id}">
- <time datetime="${r.date}">${r.label}</time>
- <h2>${r.version}${i === 0 ? "<span>Текущая сборка</span>" : ""}</h2>
- ${r.groups.map((g) => `<h3>${g.title}</h3><ul>${g.notes.map((n) => `<li>${n}</li>`).join("")}</ul>`).join("\n")}
- </article>`,
+      ([date, items]) => `<article id="v-${date}">
+    <time datetime="${date}">${items[0].label}</time>
+    ${items
+      .map(
+        (r) => `<section id="v-${date}-${r.slug}">
+      <h2>${r.version}${r === releases[0] ? "<span>Текущая сборка</span>" : ""}</h2>
+      ${r.groups.map((g) => `<h3>${g.title}</h3><ul>${g.notes.map((n) => `<li>${n}</li>`).join("")}</ul>`).join("\n")}
+    </section>`,
+      )
+      .join("\n")}
+  </article>`,
     )
     .join("\n");
   return { dates, entries, version: releases[0].version };

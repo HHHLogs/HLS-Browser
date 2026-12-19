@@ -47,13 +47,17 @@ async function run() {
     );
   await check("shell loaded", '!!document.querySelector(".start")');
   if (phase === "pixelReduced") {
-    await settled(true);
-    await check(
-      "restore Pixel metadata",
-      'state.tabs.length===2 && state.tabs[0].pinned&&state.tabs[0].muted&&state.tabs[0].group==="Work" &&state.settings.pixelDensity===43 && $(".home-clock") && effects.media.matches && !pixels.frame',
-    );
-    await click(".logo");
     await settled(false);
+    const profile = require("node:fs").readFileSync(
+      require("node:path").join(root, "profile.json"),
+      "utf8",
+    );
+    assert(
+      !profile.includes("/pixel") &&
+        !profile.includes("inPixel") &&
+        !profile.includes("pixelStudio") &&
+        !profile.includes("secret-private"),
+    );
     await check(
       "restore Standard",
       'state.tabs.length===2 && state.tabs[0].group==="Study" && !$(".home-clock") && state.settings.nightModeEnabled && document.documentElement.dataset.theme==="night"',
@@ -131,6 +135,8 @@ async function run() {
   );
   await ui('for(let i=0;i<6;i++)$(".logo").click()');
   await settled(true);
+  if (!(await ui("effects.turbo"))) await click("#turbo");
+  await check("temporary Turbo enabled", "effects.turbo");
   await ui(
     '$("#new").dispatchEvent(new PointerEvent("pointerover",{bubbles:true}))',
   );
@@ -173,14 +179,26 @@ async function run() {
     return guest;
   }
   const normal = await page("normal");
-  assert.equal(win.contentView.children[0].getBounds().x, 64);
+  assert.equal(win.contentView.children[0].getBounds().x, 0);
   await click(".logo");
   await settled(true);
   await check(
-    "pixel draft and palette",
-    '$(".search input").value==="Pixel draft" && document.documentElement.dataset.theme==="pixel"',
+    "fresh private home",
+    'state.incognito && !$(".search input").value && !$(".home-clock") && state.settings.pixelDensity===70 && document.documentElement.dataset.theme==="pixel"',
   );
   const guest = await page("pixel");
+  const isolated = guest.session;
+  assert(!isolated.isPersistent());
+  assert.notEqual(isolated, normal.session);
+  await guest.executeJavaScript(
+    'localStorage.secret="secret-private";document.cookie="session=secret-private"',
+  );
+  assert.equal(
+    await normal.executeJavaScript("localStorage.secret"),
+    undefined,
+  );
+  assert.equal((await isolated.cookies.get({ name: "session" })).length, 1);
+  console.log("PASS isolated Pixel cookie jar and storage");
   assert.equal(win.contentView.children[0].getBounds().x, 0);
   for (const [width, height] of [
     [1520, 910],
@@ -212,13 +230,24 @@ async function run() {
   await send("select", 1);
   await click(".logo");
   await settled(true);
-  assert.equal(win.contentView.children[0].webContents.id, guest.id);
-  assert.equal(await guest.executeJavaScript("window.kept"), "pixel");
-  console.log("PASS both live documents kept");
+  assert(guest.isDestroyed());
+  await check(
+    "Pixel session discarded",
+    'state.tabs.length===1 && !state.tabs[0].pinned && !state.tabs[0].group && !$(".home-clock")',
+  );
+  await send("reopen");
+  await pause(100);
+  assert.equal(await ui("state.tabs.length"), 1);
+  assert.equal((await isolated.cookies.get({})).length, 0);
+  const fresh = await page("pixel");
+  assert.notEqual(fresh.session, isolated);
+  assert.equal(await fresh.executeJavaScript("localStorage.secret"), undefined);
+  assert.equal(await fresh.executeJavaScript("document.cookie"), "");
   await send("select", -1);
-  await check("return home", '!!$(".home-clock")');
-  await click("#turbo");
-  await check("matrix restored", '!!$(".pixel-sky")&&pixels.drops.length===49');
+  await check("return home", '!!$(".search")');
+  await send("studio", "notes", "secret-private");
+  await send("shortcut", base + "/secret-private", "private");
+  await check("matrix restored", '!!$(".pixel-sky")&&pixels.drops.length===79');
   win.hide();
   await check("hidden sky stopped", "!pixels.frame&&!pixels.sky");
   win.show();

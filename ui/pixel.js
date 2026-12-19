@@ -356,11 +356,11 @@ class PixelEffects {
       "data-pixel-calm",
       !!opts?.pixelReduced,
     );
-    if (!parent) return;
+    if (!parent || !opts.pixelIntensity) return;
     this.sky = el("canvas", null, "pixel-sky");
     this.sky.ariaHidden = "true";
     parent.prepend(this.sky);
-    const logo = parent.querySelector("h1");
+    const logo = parent.querySelector("h1:not(.hero-value)");
     if (logo) {
       this.orbit = el("canvas", null, "orbit");
       this.orbit.width = 520;
@@ -391,7 +391,11 @@ class PixelEffects {
     this.top = r.top;
     const w = (this.sky.width = Math.max(
       1,
-      Math.min(1700, Math.round(r.width * (state.softwareGraphics ? 0.65 : 1))),
+      Math.min(
+        1600,
+        Math.round(r.width * (state.softwareGraphics ? 0.6 : 1)),
+        Math.floor(Math.sqrt((1500000 * r.width) / Math.max(r.height, 1))),
+      ),
     ));
     const h = (this.sky.height = Math.round((r.height * w) / r.width));
     const random = randomSource(885);
