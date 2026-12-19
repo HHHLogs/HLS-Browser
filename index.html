@@ -1,123 +1,31 @@
 <!doctype html>
 <html lang="ru">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width, initial-scale=1"
-  /><title>Скачать HLS Browser</title
-  ><link rel="icon" href="app.png" />
-  <style>
-    body {
-      margin: 0;
-      min-height: 100svh;
-      display: grid;
-      place-items: center;
-      background: #04101e url(landscape.png) center bottom/cover;
-      color: white;
-      text-align: center;
-      font: 17px/1.55 system-ui;
-    }
-    main {
-      margin: 18px;
-      padding: 40px 26px;
-      max-width: 490px;
-      background: #051224d9;
-      border: 1px solid #95d5ff44;
-      border-radius: 32px;
-      backdrop-filter: blur(16px);
-    }
-    h1 {
-      font-size: clamp(32px, 6vw, 52px);
-      letter-spacing: -0.05em;
-      margin: 8px 0;
-    }
-    p {
-      color: #c2dbf5;
-      margin: 0 0 24px;
-    }
-    a {
-      color: #95d8ff;
-    }
-    button {
-      display: inline-block;
-      color: white;
-      background: #0963db;
-      padding: 14px 26px;
-      border-radius: 32px;
-      text-decoration: none;
-      font-weight: 600;
-    }
-    button:hover {
-      background: #1075ee;
-    }
-    small {
-      display: block;
-      margin: 20px auto 0;
-      max-width: 355px;
-      color: #bdd1ea;
-    }
-  </style>
-  <main>
-    <img src="app.png" width="92" alt="" />
-    <h1>HLS Browser</h1>
-    <p>
-      0.1.0 Alpha · Windows x64 · 156 МиБ<br />Home Studio · Turbo Mode · Night
-      Mode
-    </p>
-    <button style="border: 0; cursor: pointer; font-size: 16px">
-      Скачать установщик ↓
-    </button>
-    <div role="status"></div>
-    <small
-      >Установщик без цифровой подписи. Установка в Windows пока не
-      проверена.</small
-    ><small
-      ><a href="SHA256.txt?v=914e1d5a6779">SHA-256</a> ·
-      <a
-        href="https://github.com/HHHLogs/HLS-Browser/tree/f5f1c9f7389a286ead6ea69ae2d519a3d5164da5"
-        >Исходный код</a
-      ></small
-    >
-  </main>
-  <script>
-    const button = document.querySelector("button"),
-      info = document.querySelector("[role=status]");
-    let objectUrl;
-    button.onclick = async () => {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      button.disabled = true;
-      try {
-        const files = [];
-        for (let i = 0; i < 5; i++) {
-          info.textContent = "Загрузка · " + (i + 1) + " из 5";
-          const response = await fetch("build-914e1d5a6779.part0" + i);
-          if (!response.ok) throw Error();
-          files.push(await response.blob());
-        }
-        info.textContent = "Проверка SHA-256…";
-        const blob = new Blob(files, { type: "application/octet-stream" });
-        const hash = Array.from(
-          new Uint8Array(
-            await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()),
-          ),
-          (n) => n.toString(16).padStart(2, "0"),
-        ).join("");
-        if (
-          hash !==
-          "914e1d5a67798d4d6d0dab9c40a19ec565db88cce8bd4a5e588bfe10b12f8314"
-        )
-          throw Error();
-        const a = document.createElement("a");
-        a.download = "HLS-Browser-Setup-x64.exe";
-        objectUrl = URL.createObjectURL(blob);
-        a.href = objectUrl;
-        a.textContent = "Сохранить проверенный файл";
-        info.replaceChildren(a);
-        a.click();
-      } catch {
-        info.textContent = "Ошибка загрузки или проверки. Повторите попытку.";
-      } finally {
-        button.disabled = false;
-      }
-    };
-  </script>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Скачать HLS Browser</title>
+    <link rel="icon" href="app.png" />
+    <link rel="stylesheet" href="style.css?v=aac470b8d6ba" />
+  </head>
+  <body class="landing">
+    <main class="card">
+      <img src="app.png" width="86" height="86" alt="" />
+      <h1>HLS Browser</h1>
+      <p class="release">0.1.0 Alpha · Windows x64 · 156 МиБ</p>
+      <a class="changes" href="changelog.html"
+        >История изменений <span aria-hidden="true">→</span></a
+      >
+      <p>Локальные подсказки, папки закладок<br />и сохранение страниц в PDF</p>
+      <button class="action" data-parts="5" data-filename="HLS-Browser-Setup-x64.exe" data-sha256="aac470b8d6ba33494870575c52f0015ed9adf91f962739a0482e1c186a7f28c8">Скачать установщик ↓</button><script defer src="download.js?v=aac470b8d6ba"></script>
+      <div role="status"></div>
+      <small
+        >Установщик без цифровой подписи.<br />Установка в Windows пока не
+        проверена.</small
+      >
+      <footer>
+        <a href="SHA256.txt?v=aac470b8d6ba">SHA-256</a><span>·</span
+        ><a href="https://github.com/HHHLogs/HLS-Browser/tree/3e669847ddf6b520128f83e09c8748ed043b101c">Исходный код</a>
+      </footer>
+    </main>
+  </body>
 </html>
