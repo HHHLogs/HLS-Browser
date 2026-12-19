@@ -1,5 +1,6 @@
 Unicode True
 !include MUI2.nsh
+!include FileFunc.nsh
 Name "HLS Browser"
 OutFile "../release/HLS-Browser-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\HLS Browser"
@@ -10,10 +11,26 @@ SetCompressor zlib
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HLSBrowser"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\HLS Browser.exe"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
+
+Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/HLSPID=" $1
+  IfErrors done
+  System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p.r2'
+  StrCmp $2 0 done
+  System::Call 'kernel32::WaitForSingleObject(p r2, i 60000) i.r3'
+  System::Call 'kernel32::CloseHandle(p r2)'
+  StrCmp $3 0 done
+  MessageBox MB_OK|MB_ICONSTOP "Закройте HLS Browser и повторите установку."
+  Abort
+  done:
+FunctionEnd
 
 Section
   SetOutPath "$INSTDIR"
@@ -32,6 +49,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\HLS Browser.lnk" "$INSTDIR\HLS Browser.exe" "" "$INSTDIR\HLS Browser.exe" 0
   CreateShortcut "$SMPROGRAMS\HLS Browser.lnk" "$INSTDIR\HLS Browser.exe" "" "$INSTDIR\HLS Browser.exe" 0
+  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "${HLSVERSION}"
   WriteRegStr HKCU "${APPKEY}" "DisplayName" "HLS Browser"
   WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\HLS Browser.exe,0"
   WriteRegStr HKCU "${APPKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

@@ -17,6 +17,7 @@ export const defaults = {
   language: "ru" as Language,
   theme: "dark" as "dark" | "light",
   saveHistory: true,
+  checkUpdates: true,
   suggest: true,
   bookmarkBar: false,
   engine: "Google" as keyof typeof engines,
@@ -64,6 +65,7 @@ export function change(settings: Settings, key: string, value: unknown) {
   if (
     typeof value === "boolean" &&
     (key === "saveHistory" ||
+      key === "checkUpdates" ||
       key === "home" ||
       key === "suggest" ||
       key === "bookmarkBar" ||

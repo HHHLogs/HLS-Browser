@@ -7,3 +7,7 @@ release/
 *.tmp
 .DS_Store
 ui/generated/
+
+# Local release signing keys
+*.pem
+*.key

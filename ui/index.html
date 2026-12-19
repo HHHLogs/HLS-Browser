@@ -123,6 +123,14 @@
         data-action="addonMenu"
         title="Расширения"
       ></button>
+      <button
+        id="update-badge"
+        data-action="updateSettings"
+        hidden
+        aria-live="polite"
+      >
+        <i data-icon="arrow-up"></i><span></span>
+      </button>
       <button id="download-progress" hidden aria-label="Загрузки"></button>
       <button id="bookmark" title="Закладка (Ctrl+D)"></button>
       <button
@@ -278,6 +286,7 @@
     <script src="omnibox.js"></script>
     <script src="downloads.js"></script>
     <script src="bookmarks.js"></script>
+    <script src="updates.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

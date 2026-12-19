@@ -306,6 +306,7 @@ function render(s) {
     homeData = undefined;
   }
   state = s;
+  updateIndicator();
   if (spaceChanged) {
     $(".logo img").src = s.pixel
       ? "generated/pixel-brand.png"
@@ -798,6 +799,7 @@ function settings(grants, previous) {
         "HLS Browser " + state.version + " · Chromium " + state.chromium,
       ),
     ),
+    ...(state.update ? updateRows(setting) : []),
   );
   query.oninput();
   return section;
@@ -805,6 +807,22 @@ function settings(grants, previous) {
 const homeDrafts = {};
 listen((topic, data) => {
   addressBox.receive(topic, data);
+  if (topic === "updateStatus" && state?.update) {
+    state.update = data;
+    updateIndicator();
+    for (const line of document.querySelectorAll(".update-row"))
+      line.syncUpdate(data);
+  }
+  if (topic === "scrollUpdate") {
+    const query = main.querySelector(".settings-filter");
+    if (query) {
+      query.value = "";
+      query.oninput();
+    }
+    const line = main.querySelector(".update-row");
+    line?.scrollIntoView({ block: "center" });
+    line?.querySelector("button")?.focus({ preventScroll: true });
+  }
   if (topic === "icons") {
     savedIcons = data;
     applyIcons();

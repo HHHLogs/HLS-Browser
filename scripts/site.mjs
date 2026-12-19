@@ -2,13 +2,17 @@
 // limit) and a single-file distribution for ordinary static hosting.
 import {
   readFile,
+  readdir,
+  rm,
   writeFile,
   copyFile,
   mkdir,
   open,
   rename,
 } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { createHash, sign } from "node:crypto";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,8 +38,11 @@ function renderLog(markdown) {
     const match = line.match(/^## (.+) · (\d{4}-\d{2}-\d{2})$/);
     if (match) {
       const [, version, date] = match;
-      if (article && article.date <= date)
-        throw Error("Expected one date per entry in reverse order");
+      if (
+        (article && article.date < date) ||
+        releases.some((r) => r.date === date && r.version === escape(version))
+      )
+        throw Error("Expected distinct releases in reverse date order");
       const label = new Date(date)
         .toLocaleDateString("ru-RU", {
           day: "numeric",
@@ -44,7 +51,9 @@ function renderLog(markdown) {
           timeZone: "UTC",
         })
         .replace(/\s*г\.$/, "");
-      article = { version: escape(version), date, label, groups: [] };
+      const id =
+        "v-" + date + "-" + version.toLowerCase().replace(/[^a-z0-9.-]+/g, "-");
+      article = { id, version: escape(version), date, label, groups: [] };
       releases.push(article);
       group = null;
     } else if (article && line.startsWith("### ")) {
@@ -62,11 +71,11 @@ function renderLog(markdown) {
   )
     throw Error("Incomplete changelog");
   const dates = releases
-    .map((r) => `<a href="#v-${r.date}">${r.label}</a>`)
+    .map((r) => `<a href="#${r.id}">${r.label}<br>${r.version}</a>`)
     .join("\n");
   const entries = releases
     .map(
-      (r, i) => `<article id="v-${r.date}">
+      (r, i) => `<article id="${r.id}">
  <time datetime="${r.date}">${r.label}</time>
  <h2>${r.version}${i === 0 ? "<span>Текущая сборка</span>" : ""}</h2>
  ${r.groups.map((g) => `<h3>${g.title}</h3><ul>${g.notes.map((n) => `<li>${n}</li>`).join("")}</ul>`).join("\n")}
@@ -104,6 +113,36 @@ try {
 }
 const sha256 = hash.digest("hex");
 const build = sha256.slice(0, 12);
+// Only signed manifests are accepted by installed copies. Never bundle a signing key.
+const feed = join(pages, "update.json");
+if (process.env.HLS_UPDATE_KEY) {
+  const payload = JSON.stringify({
+    target: "win32-x64",
+    version: pkg.version,
+    size: bytes,
+    sha256,
+  });
+  const signature = sign(
+    null,
+    Buffer.from(payload),
+    await readFile(process.env.HLS_UPDATE_KEY),
+  ).toString("base64");
+  const manifest = Buffer.from(JSON.stringify({ payload, signature }) + "\n");
+  require("../dist/updates.js").readManifest(manifest);
+  await writeFile(feed, manifest);
+} else {
+  await rm(feed, { force: true });
+  console.warn(
+    "Unsigned site preview only: set HLS_UPDATE_KEY before publishing.",
+  );
+}
+for (const name of await readdir(pages)) {
+  if (
+    /^build-[a-f0-9]{12}\.part\d+$/.test(name) &&
+    !name.startsWith("build-" + build + ".")
+  )
+    await rm(join(pages, name));
+}
 for (let i = 0; i < parts; i++)
   await rename(
     join(pages, `part-${i}.tmp`),

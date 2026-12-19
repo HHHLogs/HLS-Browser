@@ -1,13 +1,13 @@
 {
   "name": "hls-browser",
-  "version": "0.1.0-alpha",
+  "version": "0.1.1-alpha",
   "private": true,
   "main": "dist/main.js",
   "scripts": {
     "build": "node scripts/assets.mjs && tsc -p tsconfig.json",
     "start": "npm run build && electron .",
     "dev": "npm start",
-    "test": "npm run build && node --test tests/core.test.cjs",
+    "test": "npm run build && node --test tests/core.test.cjs tests/updates.test.cjs",
     "smoke": "npm run build && node tests/run-smoke.cjs",
     "dist:win": "npm run build && node scripts/windows.mjs",
     "format": "prettier --write src ui scripts tests",

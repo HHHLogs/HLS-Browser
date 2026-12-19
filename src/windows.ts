@@ -1,3 +1,5 @@
+import { createUpdater, startInstaller } from "./update-windows";
+import { changesUrl, type Updates } from "./updates";
 import { shortcut } from "./shortcuts";
 import { suggestions, type Suggestion } from "./suggestions";
 import { SuggestionView } from "./suggestion-view";
@@ -38,6 +40,7 @@ import {
 import { NightModeController, nightDefaults } from "./night";
 let addons: ExtensionManager;
 let night: NightModeController;
+let updater: Updates | undefined;
 let softwareGraphics = false;
 const windows = new Set<Browser>();
 let regular: Context;
@@ -85,6 +88,14 @@ export async function launch() {
     app.getPreferredSystemLanguages()[0] || app.getLocale(),
   );
   await profile.load();
+  updater = createUpdater((state) => {
+    for (const b of windows)
+      if (!b.ctx.incognito) b.send("updateStatus", state);
+  });
+  if (updater) {
+    await updater.clean();
+    updater.schedule(profile.settings.checkUpdates);
+  }
   regular = new Context(profile);
   addons = new ExtensionManager(regular.session, profile);
   await addons.restore();
@@ -109,6 +120,7 @@ export async function launch() {
     e.preventDefault();
     snapshot();
     night.stop();
+    updater?.stop();
     exiting = true;
     void profile.flush().then(
       () => app.quit(),
@@ -186,7 +198,7 @@ export class Browser {
   private panel = "";
   private settingsTarget?: {
     tab: number;
-    topic: "scrollAddons" | "scrollPrivacy";
+    topic: "scrollAddons" | "scrollPrivacy" | "scrollUpdate";
   };
   private resumePage = false;
   private panelData() {
@@ -448,6 +460,7 @@ export class Browser {
       engines: Object.keys(engines),
       directory: p.settings.directory || app.getPath("downloads"),
       version: app.getVersion(),
+      update: incognito ? undefined : updater?.state,
       chromium: process.versions.chrome,
       softwareGraphics,
     });
@@ -864,14 +877,60 @@ export class Browser {
         this.send("notice", "Данные удалены");
         return;
       }
+      case "updateCheck":
+        if (!ctx.incognito) await updater?.check();
+        return;
+      case "updateChanges":
+        if (!ctx.incognito && updater) x.add(changesUrl);
+        return;
+      case "updateDownload":
+        if (!ctx.incognito) await updater?.download();
+        return;
+      case "updateCancel":
+        if (!ctx.incognito) updater?.cancel();
+        return;
+      case "updateInstall": {
+        if (ctx.incognito || !updater?.ready || exiting) return;
+        const busy = () =>
+          [...windows].some((b) => b.ctx.downloads.summary.count > 0);
+        const warning =
+          "Дождитесь завершения загрузок во всех окнах перед установкой.";
+        if (busy()) return this.send("notice", warning);
+        if (
+          !(await this.ask(
+            "Браузер закроет все окна и запустит установщик. Сохраните изменения на страницах. Приватные вкладки будут закрыты. Продолжить?",
+            "Закрыть и установить",
+          ))
+        )
+          return;
+        await updater.install(async (file) => {
+          snapshot();
+          await regular.profile.flush();
+          if (exiting || !windows.has(this)) return false;
+          if (busy()) {
+            this.send("notice", warning);
+            return false;
+          }
+          await startInstaller(file);
+          return true;
+        });
+        return;
+      }
+      case "updateSettings":
       case "privacy":
       case "addonSettings": {
+        if (action === "updateSettings" && (ctx.incognito || !updater)) return;
         if (action === "addonSettings" && ctx.incognito) return;
         if (this.panel) {
           this.panel = "";
           this.panelData();
         }
-        const topic = action === "privacy" ? "scrollPrivacy" : "scrollAddons";
+        const topic =
+          action === "updateSettings"
+            ? "scrollUpdate"
+            : action === "privacy"
+              ? "scrollPrivacy"
+              : "scrollAddons";
         if (!t.url && t.page === "settings") return this.send(topic);
         // Wait for this specific tab's first data paint. Sending an extra
         // refresh here would immediately discard the focused control.
@@ -1465,6 +1524,16 @@ export class Browser {
         if (typeof a === "string" && Object.hasOwn(nightDefaults, a)) {
           if (wizard !== this) night.set(a, b);
           return;
+        }
+        if (a === "checkUpdates") {
+          if (
+            !updater ||
+            ctx.incognito ||
+            wizard === this ||
+            typeof b !== "boolean"
+          )
+            return;
+          updater.schedule(b);
         }
         change(s, a, b);
         if (a === "zoom") return ctx.update("zoom");

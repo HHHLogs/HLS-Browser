@@ -1,4 +1,4 @@
-import { readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 const dir = "release/HLS Browser-win32-x64";
 // Delete only files in the shipped distribution when uninstalling.
@@ -22,8 +22,16 @@ await writeFile(
     )
     .join("\n"),
 );
-const result = spawnSync("makensis", ["scripts/installer.nsi"], {
-  stdio: "inherit",
-});
+const { version } = JSON.parse(await readFile("package.json", "utf8"));
+const result = spawnSync(
+  "makensis",
+  [
+    (process.platform === "win32" ? "/D" : "-D") + "HLSVERSION=" + version,
+    "scripts/installer.nsi",
+  ],
+  {
+    stdio: "inherit",
+  },
+);
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
