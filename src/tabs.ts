@@ -23,7 +23,7 @@ type TabOptions = { pinned: boolean; group: string; muted: boolean };
 export type SavedSpace = {
   urls: string[];
   index: number;
-  options?: (TabOptions & { page: Page })[];
+  options?: (TabOptions & { page: Page; title?: string })[];
 };
 type Tab = TabOptions & {
   id: number;
@@ -56,6 +56,7 @@ export class Tabs extends Workspace<Tab> {
       return (
         tab.url === saved.urls[i] &&
         options?.page === tab.page &&
+        options.title === (tab.url ? tab.title : undefined) &&
         options.pinned === tab.pinned &&
         options.group === tab.group &&
         options.muted === tab.muted
@@ -65,7 +66,8 @@ export class Tabs extends Workspace<Tab> {
   save(): SavedSpace {
     return {
       ...this.snapshot(),
-      options: this.items.map(({ pinned, group, muted, page }) => ({
+      options: this.items.map(({ pinned, group, muted, page, url, title }) => ({
+        ...(url ? { title } : {}),
         pinned,
         group,
         muted,
@@ -79,6 +81,7 @@ export class Tabs extends Workspace<Tab> {
       const meta = saved.options?.[i];
       const page = meta && Object.hasOwn(pages, meta.page) ? meta.page : "home";
       const tab = this.add(url, page, false);
+      if (tab.url && meta?.title) tab.title = pageTitle(tab.url, meta.title);
       tab.group =
         typeof meta?.group === "string" ? meta.group.slice(0, 24) : "";
       tab.pinned = meta?.pinned === true;
@@ -175,7 +178,21 @@ export class Tabs extends Workspace<Tab> {
   get current() {
     return this.active?.view?.webContents;
   }
+  // Older sessions have URLs only. Resolve labels without waking sleeping tabs.
+  private knownTitle(url: string) {
+    const p = this.ctx.profile;
+    for (const list of [
+      p.bookmarks,
+      p.history,
+      this.pixel ? p.pixelShortcuts : p.shortcuts,
+    ]) {
+      const title = list.find((item) => item.url === url)?.title;
+      if (title) return pageTitle(url, title);
+    }
+    return pageTitle(url);
+  }
   add(url = "", page: Page = "home", select = true) {
+    const address = web(url);
     const t: Tab = {
       id: this.pixel ? -++this.seq : ++this.seq,
       opener: select ? this.active?.id : undefined,
@@ -183,8 +200,8 @@ export class Tabs extends Workspace<Tab> {
       group: "",
       muted: false,
       page,
-      url: web(url),
-      title: web(url) || pages[page],
+      url: address,
+      title: address ? this.knownTitle(address) : pages[page],
       error: "",
     };
     this.items.push(t);
@@ -363,8 +380,8 @@ export class Tabs extends Workspace<Tab> {
     if (t.view?.webContents.isCrashed()) this.dispose(t);
     if (!t.view) t.view = this.create(t);
     t.error = "";
+    if (t.url !== url) t.title = this.knownTitle(url);
     t.url = url;
-    t.title = url;
     const w = t.view.webContents;
     const { recovery } = this.ctx.network;
     recovery.cancel(w.id);
@@ -400,7 +417,7 @@ export class Tabs extends Workspace<Tab> {
       if (e.code === "ERR_ABORTED") {
         if (web(w.getURL())) {
           t.url = w.getURL();
-          t.title = w.getTitle().slice(0, 300) || t.url;
+          t.title = pageTitle(t.url, w.getTitle());
           this.changed();
         } else if (!w.isLoading()) this.fail(t, "Загрузка остановлена");
       } else this.fail(t, e.code || "Ошибка соединения");
@@ -470,7 +487,7 @@ export class Tabs extends Workspace<Tab> {
       if (!valid()) return;
       if (!t.error && web(w.getURL())) {
         t.url = w.getURL();
-        t.title = w.getTitle().slice(0, 300) || t.url;
+        t.title = pageTitle(t.url, w.getTitle());
       }
       sync();
     });
@@ -512,17 +529,19 @@ export class Tabs extends Workspace<Tab> {
         .catch(() => {});
     });
     w.on("page-title-updated", (_, title) => {
-      if (valid()) {
-        t.title = title.slice(0, 300) || t.url;
+      if (valid() && web(t.url) && w.getURL() === t.url && !t.error) {
+        t.title = pageTitle(t.url, title);
         updateTitle();
         sync();
       }
     });
-    const visited = (url: string) => {
+    const visited = (url: string, sameDocument = false) => {
       if (!valid() || !web(url)) return;
+      // At commit getTitle() can still belong to the previous document.
+      if (sameDocument) t.title = pageTitle(url, w.getTitle());
+      else if (t.url !== url) t.title = this.knownTitle(url);
       t.url = url;
       t.error = "";
-      t.title = w.getTitle().slice(0, 300) || url;
       if (!this.ctx.incognito && this.ctx.profile.settings.saveHistory) {
         remember(this.ctx.profile.history, {
           url,
@@ -539,18 +558,21 @@ export class Tabs extends Workspace<Tab> {
       visited(url);
     });
     w.on("did-navigate-in-page", (_, url, main) => {
-      if (main) visited(url);
+      if (main) visited(url, true);
     });
     w.on("did-finish-load", () => {
-      if (!valid()) return;
-      t.title = w.getTitle().slice(0, 300) || t.url;
+      if (!valid() || !web(t.url) || t.error || w.getURL() !== t.url) return;
+      t.title = pageTitle(t.url, w.getTitle());
       updateTitle();
       sync();
     });
     w.on("did-fail-load", (_, code, reason, url, main) => {
       if (!valid() || !main || code === -3) return;
       if (reason === "ERR_NETWORK_CHANGED") this.ctx.network.signal("change");
-      if (web(url)) t.url = url;
+      if (web(url) && t.url !== url) {
+        t.url = url;
+        t.title = this.knownTitle(url);
+      }
       this.fail(t, reason || String(code));
     });
     w.on("render-process-gone", (_, d) => {

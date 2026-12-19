@@ -1,12 +1,7 @@
 import type { ConfigureHostResolverOptions, Session } from "electron";
 
-// A provider is a fixed Chromium template, never a user-supplied URL or IP.
-export const providers = {
-  Cloudflare: "https://cloudflare-dns.com/dns-query",
-  Google: "https://dns.google/dns-query",
-  Quad9: "https://dns.quad9.net/dns-query",
-};
-export type Provider = keyof typeof providers;
+import { providers, type Provider } from "./resolvers";
+export { providers, type Provider };
 export const connectDefaults = {
   secureDns: false,
   dnsProvider: "Cloudflare" as Provider,

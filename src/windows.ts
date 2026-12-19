@@ -1,3 +1,4 @@
+import { providerGroups } from "./resolvers";
 import { resolverOptions, serviceFor } from "./connect";
 import { IslandView } from "./island-view";
 import { createUpdater, startInstaller } from "./update-windows";
@@ -29,7 +30,7 @@ import { permissions } from "./permissions";
 import { Tabs } from "./tabs";
 import { requestDefaultBrowser } from "./default-browser";
 import { appearance, change, Profile, systemLanguage } from "./settings";
-import { type Link, remember } from "./library";
+import { type Link, remember, pageTitle } from "./library";
 import {
   unbookmarkedTabs,
   saveFolder,
@@ -156,7 +157,10 @@ export async function launch() {
     night.stop();
     updater?.stop();
     clearTimeout(networkTimer);
-    for (const ctx of contexts()) ctx.network.recovery.cancel();
+    for (const ctx of contexts()) {
+      ctx.network.checks.stop(true);
+      ctx.network.recovery.cancel();
+    }
     exiting = true;
     void profile.flush().then(
       () => app.quit(),
@@ -534,7 +538,22 @@ export class Browser {
   }
   private connectionState() {
     const { secureDns, dnsProvider } = regular.profile.settings;
-    return { secureDns, dnsProvider, ...this.ctx.network.state() };
+    const show = !this.ctx.incognito && this.connectVisible();
+    return {
+      secureDns,
+      dnsProvider,
+      ...this.ctx.network.state(),
+      groups: show ? providerGroups : undefined,
+      checks: show ? this.ctx.network.checks.state() : undefined,
+    };
+  }
+  private connectVisible() {
+    const t = this.tabs.active;
+    return (
+      this.panel === "connect" ||
+      this.panel === "settings" ||
+      (t && !t.url && t.page === "settings")
+    );
   }
   private async readServiceTabs() {
     const space = this.tabs;
@@ -579,8 +598,11 @@ export class Browser {
   }
   refresh = (page?: string, origin?: string) => {
     if (this.win.isDestroyed() || this.win.webContents.isDestroyed()) return;
-    if (page === "connect")
-      return this.send("connectionState", this.connectionState());
+    if (page === "connect") {
+      if (this.connectVisible())
+        this.send("connectionState", this.connectionState());
+      return;
+    }
     if (page === "icon" && origin) {
       this.send("icon", { origin, image: this.ctx.profile.icons[origin] });
       return;
@@ -1033,13 +1055,18 @@ export class Browser {
         });
         return;
       }
+      case "dnsCheckAll":
+        if (ctx.incognito || !this.connectVisible()) return;
+        if (a === "stop") {
+          ctx.network.checks.stop();
+          for (const fn of ctx.listeners) fn("connect");
+        } else if (a === "start") await ctx.network.checks.run();
+        return;
       case "connectCheck":
-        if (this.panel === "settings" || (!t.url && t.page === "settings"))
-          await ctx.network.diagnose();
+        if (this.connectVisible()) await ctx.network.diagnose();
         return;
       case "serviceSamples":
-        if (this.panel === "settings" || (!t.url && t.page === "settings"))
-          await this.readServiceTabs();
+        if (this.connectVisible()) await this.readServiceTabs();
         return;
       case "connectSettings":
       case "updateSettings":
@@ -1203,7 +1230,11 @@ export class Browser {
       }
       case "background": {
         const link = p[linksKey].find((l) => l.url === a);
-        if (link) x.add(link.url, "home", false).title = link.title;
+        if (link)
+          x.add(link.url, "home", false).title = pageTitle(
+            link.url,
+            link.title,
+          );
         return;
       }
       case "warm":
@@ -1645,12 +1676,13 @@ export class Browser {
             "extensions",
             "overview",
             "themes",
+            "connect",
             "studio",
           ].includes(a)
         )
           return;
         this.panel = a;
-        if (a === "settings") this.render();
+        if (a === "settings" || a === "connect") this.render();
         this.panelData();
         return;
       case "panelWidth":

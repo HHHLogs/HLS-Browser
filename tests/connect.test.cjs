@@ -170,3 +170,105 @@ test("isolated, aggregate service counters, no access to chat or authorization d
   assert.equal(await metrics.read(p), undefined);
   metrics.dispose();
 });
+
+const { ResolverChecks, providerGroups } = require("../dist/resolvers");
+const answer = Buffer.from(
+  "000081800001000100000000076578616d706c6503636f6d0000010001c00c000100010000003c00045db8d822",
+  "hex",
+);
+const dnsReply = (body) =>
+  new Response(body, {
+    headers: { "Content-Type": "application/dns-message" },
+  });
+test("the catalog contains distinct HTTPS templates, probes use matching DNS questions and bounded concurrency", async () => {
+  const names = providerGroups.flatMap((g) => g.names);
+  assert.deepEqual(names, Object.keys(providers));
+  assert.equal(new Set(Object.values(providers)).size, 27);
+  const calls = [];
+  let active = 0,
+    peak = 0;
+  const checks = new ResolverChecks(
+    {
+      fetch: async (url, options) => {
+        active++;
+        peak = Math.max(peak, active);
+        calls.push({ url, options });
+        await pause(2);
+        active--;
+        return dnsReply(answer);
+      },
+    },
+    () => {},
+  );
+  await Promise.all([checks.run(), checks.run()]);
+  assert.equal(peak, 4);
+  assert.equal(calls.length, names.length);
+  for (const { url, options } of calls) {
+    const endpoint = new URL(url);
+    assert.equal(endpoint.protocol, "https:");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.headers.Accept, "application/dns-message");
+    const bytes =
+      options.method === "GET"
+        ? Buffer.from(endpoint.searchParams.get("dns"), "base64url")
+        : Buffer.from(options.body);
+    assert.equal(
+      bytes.toString("hex"),
+      "000001000001000000000000076578616d706c6503636f6d0000010001",
+    );
+  }
+  const { timings, running } = checks.state();
+  assert(!running);
+  for (const name of names) assert(Number.isFinite(timings[name]));
+});
+test("only verified DoH answers count, not HTTP 200, login screens or invalid replies", async () => {
+  const invalid = [
+    new Response("login"),
+    dnsReply(answer.subarray(0, 20)),
+    dnsReply(Buffer.alloc(4097)),
+  ];
+  for (const [index, byte] of [
+    [3, 0x83],
+    [13, 0x41],
+    [41, 0],
+    [0, 1],
+    [32, 28],
+  ]) {
+    const altered = Buffer.from(answer);
+    altered[index] = byte;
+    invalid.push(dnsReply(altered));
+  }
+  const n = invalid.length;
+  const checks = new ResolverChecks(
+    { fetch: async () => invalid.shift() ?? dnsReply(answer) },
+    () => {},
+  );
+  await checks.run();
+  assert.equal(
+    Object.values(checks.state().timings).filter((t) => t === null).length,
+    n,
+  );
+});
+test("cancellation aborts in-flight requests and stops queued probes", async () => {
+  const signals = [];
+  const checks = new ResolverChecks(
+    {
+      fetch: (_url, { signal }) =>
+        new Promise((_, reject) => {
+          signals.push(signal);
+          signal.addEventListener("abort", () => reject(Error("cancelled")), {
+            once: true,
+          });
+        }),
+    },
+    () => {},
+  );
+  const complete = checks.run();
+  checks.stop(true);
+  await complete;
+  assert.equal(signals.length, 4);
+  assert(signals.every((s) => s.aborted));
+  assert.deepEqual(checks.state(), { running: false, timings: {} });
+});

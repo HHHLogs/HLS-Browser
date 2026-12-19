@@ -41,6 +41,7 @@ export class IslandView {
           "menu",
           "overview",
           "home",
+          "connect",
           "themes",
         ].includes(id)
       )
@@ -72,7 +73,7 @@ export class IslandView {
       return;
     }
     const view = this.layer ?? this.create();
-    const height = Math.min(total - 52, 64 + (settings.home ? 8 : 7) * 43);
+    const height = Math.min(total - 52, 64 + (settings.home ? 9 : 8) * 43);
     const config = {
       height,
       offset: offset - 45,

@@ -656,6 +656,29 @@ function extensionRows() {
   }
   return rows;
 }
+function settingRow(label, key, options) {
+  const input = el(options ? "select" : "input");
+  if (options) {
+    for (const v of options) input.add(new Option(optionLabel(key, v), v));
+    input.value = state.settings[key];
+  } else {
+    input.type = "checkbox";
+    input.checked = state.settings[key];
+  }
+  input.setAttribute("aria-label", label);
+  input.id = "setting-" + key;
+  input.onchange = () =>
+    send(
+      "setting",
+      key,
+      options
+        ? key === "zoom"
+          ? Number(input.value)
+          : input.value
+        : input.checked,
+    );
+  return row(el("span", label), input);
+}
 function settings(grants, previous) {
   const section = el("section", null, "settings-page");
   section.append(el("h1", tr("Настройки")));
@@ -688,29 +711,7 @@ function settings(grants, previous) {
     });
     section.append(heading, card);
   };
-  const setting = (label, key, options) => {
-    const input = el(options ? "select" : "input");
-    if (options) {
-      for (const v of options) input.add(new Option(optionLabel(key, v), v));
-      input.value = state.settings[key];
-    } else {
-      input.type = "checkbox";
-      input.checked = state.settings[key];
-    }
-    input.setAttribute("aria-label", label);
-    input.id = "setting-" + key;
-    input.onchange = () =>
-      send(
-        "setting",
-        key,
-        options
-          ? key === "zoom"
-            ? Number(input.value)
-            : input.value
-          : input.checked,
-      );
-    return row(el("span", label), input);
-  };
+  const setting = settingRow;
   group(
     tr("Основные"),
     setting(tr("Язык интерфейса"), "language", ["ru", "en"]),

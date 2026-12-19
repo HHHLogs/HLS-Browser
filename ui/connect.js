@@ -11,6 +11,7 @@ navigator.connection?.addEventListener("change", () => {
 
 function connectRows(setting) {
   const card = el("div", null, "connect");
+  const picker = state.incognito ? null : providerPicker();
   const status = el("strong"),
     policy = el("small");
   const title = el("div");
@@ -52,6 +53,7 @@ function connectRows(setting) {
   }
   const serviceName = (key) => (key === "youtube" ? "YouTube" : "Telegram Web");
   card.syncNetwork = (info) => {
+    picker?.sync(info);
     const { busy, online, secureDns, dnsProvider, results, checkedAt } = info;
     const values = Object.values(results);
     status.textContent = tr(
@@ -228,14 +230,7 @@ function connectRows(setting) {
         ),
       ),
     );
-    card.append(
-      dns,
-      setting(tr("Провайдер DNS"), "dnsProvider", [
-        "Cloudflare",
-        "Google",
-        "Quad9",
-      ]),
-    );
+    card.append(dns, picker);
   } else
     card.append(
       row(
@@ -266,4 +261,98 @@ function connectRows(setting) {
   );
   card.syncNetwork(state.connect);
   return [card];
+}
+
+function connectPanel() {
+  const section = el("section", null, "connect-panel");
+  section.append(el("h1", "HLS Connect"), ...connectRows(settingRow));
+  return section;
+}
+
+function providerPicker() {
+  const host = el("div", null, "provider-picker");
+  const label = el("span", tr("Провайдер DNS"));
+  const select = el("select");
+  select.id = "setting-dnsProvider";
+  select.ariaLabel = label.textContent;
+  select.onchange = () => send("setting", "dnsProvider", select.value);
+  const action = button(
+    "",
+    () => send("dnsCheckAll", state.connect.checks?.running ? "stop" : "start"),
+    "dns-check",
+  );
+  const summary = el("span");
+  summary.setAttribute("role", "status");
+  const detail = el(
+    "small",
+    tr(
+      "Тест отправит только имя example.com всем провайдерам. Выбор DNS останется за вами.",
+    ),
+  );
+  host.append(row(label, select), row(summary, action), detail);
+  let lastMenu = "";
+  host.sync = (info) => {
+    if (!info.groups || !info.checks) return;
+    const { timings, running } = info.checks;
+    const names = info.groups.flatMap((g) => g.names);
+    const tested = Object.keys(timings).length;
+    const available = names
+      .filter((n) => Number.isFinite(timings[n]))
+      .sort((a, b) => timings[a] - timings[b]);
+    summary.textContent = running
+      ? tr("Проверено") + " · " + tested + " / " + names.length
+      : tested
+        ? tr("Ответили") + " · " + available.length + " / " + tested
+        : tr("Сравнить задержку");
+    action.textContent = running
+      ? tr("Остановить")
+      : tr("Проверить все") + " (" + names.length + ")";
+    // Avoid rebuilding an open native selector as each response arrives.
+    const menu = running ? "" : JSON.stringify(timings);
+    if (lastMenu !== menu || !select.length) {
+      select.replaceChildren();
+      const group = (title, entries, showTimes) => {
+        if (!entries.length) return;
+        const block = el("optgroup");
+        block.label = tr(title);
+        for (const name of entries) {
+          const time = showTimes ? " · " + timings[name] + " " + tr("мс") : "";
+          block.append(new Option(name + time, name));
+        }
+        select.append(block);
+      };
+      if (!running) group("Ответили быстрее", available, true);
+      for (const item of info.groups)
+        group(
+          item.label,
+          item.names.filter((n) => running || !Object.hasOwn(timings, n)),
+        );
+      if (!running)
+        group(
+          "Нет подтверждённого ответа",
+          names.filter((n) => timings[n] === null),
+        );
+      lastMenu = menu;
+    }
+    select.value = info.dnsProvider;
+    detail.textContent =
+      running || !tested
+        ? tr(
+            "Тест отправит только имя example.com всем провайдерам. Выбор DNS останется за вами.",
+          )
+        : available.length
+          ? tr("Быстрее всех") +
+            " · " +
+            available[0] +
+            " · " +
+            timings[available[0]] +
+            " " +
+            tr("мс") +
+            ". " +
+            tr("Выберите провайдера в списке.")
+          : tr(
+              "Нет подтверждённых ответов. Проверьте подключение и доступность DNS в вашей сети.",
+            );
+  };
+  return host;
 }

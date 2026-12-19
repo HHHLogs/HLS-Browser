@@ -345,20 +345,21 @@ html.native-island,
   margin-right: 10px;
   font-weight: 500;
 }
-body.landing:has(#drawer[data-open="themes"]) .start:not(.custom, .positioned) {
+body.landing:has(#drawer:is([data-open="themes"], [data-open="connect"]))
+  .start:not(.custom, .positioned) {
   padding-left: min(438px, calc(48vw + 44px));
 }
-body.landing:has(#drawer[data-open="themes"])
+body.landing:has(#drawer:is([data-open="themes"], [data-open="connect"]))
   .start:not(.custom, .positioned)
   :is(.search, h1, .links) {
   max-width: 93%;
 }
-body.landing:has(#drawer[data-open="themes"])
+body.landing:has(#drawer:is([data-open="themes"], [data-open="connect"]))
   .start:not(.custom, .positioned)
   .ram {
   display: none;
 }
-body.landing:has(#drawer[data-open="themes"])
+body.landing:has(#drawer:is([data-open="themes"], [data-open="connect"]))
   .start:not(.custom, .positioned)
   footer {
   justify-content: flex-end;

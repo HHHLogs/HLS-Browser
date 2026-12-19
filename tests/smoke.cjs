@@ -96,6 +96,12 @@ async function test() {
       "restart settings, shortcut and tab count",
     );
     assert.equal(win.contentView.children.length, 0);
+    await until(
+      () =>
+        ui('$(".tab:last-child > span").textContent==="Сохранённый заголовок"'),
+      "unloaded tab title survives restart",
+    );
+    assert.equal(win.contentView.children.length, 0);
     assert(await ui('matchMedia("(prefers-reduced-motion: reduce)").matches'));
     await toggle();
     await until(() => islandAt("closed"), "reduced motion collapse");
@@ -214,11 +220,30 @@ async function test() {
     await guest.executeJavaScript("window.islandMarker"),
     "still loaded",
   );
+  await guest.executeJavaScript('document.title="Самая новая запись"');
+  await until(
+    () => ui('$(".tab.active > span").textContent==="Самая новая запись"'),
+    "dynamic page title",
+  );
+  await guest.executeJavaScript("document.title=location.href");
+  await until(
+    () =>
+      ui(
+        '$(".tab.active > span").textContent==="127.0.0.1" && $("#url").value.includes("http://")',
+      ),
+    "URL placeholder shortened only in tab",
+  );
+  await guest.executeJavaScript('document.title="Test /"');
+  await until(
+    () => ui('$(".tab.active > span").textContent==="Test /"'),
+    "title after placeholder",
+  );
   const originalCount = await ui("state.tabs.length");
   for (const action of [
     "history",
     "bookmarks",
     "downloads",
+    "connect",
     "menu",
     "settings",
     "settings",
@@ -290,6 +315,30 @@ async function test() {
     "release themes",
   );
 
+  await until(
+    () =>
+      rail() &&
+      !rail().isLoading() &&
+      rail().executeJavaScript(
+        'document.querySelector("#island")?.dataset.phase==="open"',
+      ),
+    "native rail returned",
+  );
+  await rail().executeJavaScript(
+    'document.querySelector("[data-action=connect]").click()',
+  );
+  await until(
+    () =>
+      ui(
+        'drawer.key==="connect" && $("#drawer #setting-dnsProvider")?.length===27 && $("#drawer .connect-check")',
+      ),
+    "native island opens DNS catalog on page",
+  );
+  await ui('$(".drawer-close").click()');
+  await until(
+    () => win.contentView.children[0].getBounds().x === 0,
+    "close Connect",
+  );
   assert.equal(win.contentView.children[0].webContents.id, guest.id);
   assert.equal(
     await guest.executeJavaScript("window.islandMarker"),
@@ -443,6 +492,11 @@ async function test() {
     "recover",
   );
   const recovered = win.contentView.children[0].webContents;
+  await recovered.executeJavaScript('document.title="Сохранённый заголовок"');
+  await until(
+    () => ui('current.title==="Сохранённый заголовок"'),
+    "session title change",
+  );
   recovered.sendInputEvent({
     type: "keyDown",
     keyCode: "T",

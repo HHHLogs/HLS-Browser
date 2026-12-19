@@ -407,5 +407,19 @@
   "До двух повторов при временной ошибке открытия страницы. Без повторной отправки форм.": "Retry up to twice after transient navigation errors. Forms are never resubmitted.",
   "Проверка отправляет запросы DNS и HTTPS к YouTube и Telegram Web без cookies. Время HTTPS измеряется до ответа сервера.": "The test sends DNS and HTTPS requests to YouTube and Telegram Web without cookies. HTTPS timing ends at response headers.",
   "По одной вкладке каждого сервиса. Прочерк означает, что Chromium не предоставил замер, например при повторном использовании соединения.": "One tab per service. A dash means no measurement was available, for instance when reusing a connection.",
-  "Открытые вкладки": "Open tabs"
+  "Открытые вкладки": "Open tabs",
+  "Общие": "General",
+  "Защита от угроз": "Threat protection",
+  "Блокировка рекламы": "Ad blocking",
+  "Семейные": "Family",
+  "Проверено": "Checked",
+  "Ответили": "Responded",
+  "Сравнить задержку": "Compare latency",
+  "Проверить все": "Test all",
+  "Ответили быстрее": "Responding, fastest first",
+  "Нет подтверждённого ответа": "No verified response",
+  "Тест отправит только имя example.com всем провайдерам. Выбор DNS останется за вами.": "The test sends only example.com to all providers. You choose the DNS provider.",
+  "Быстрее всех": "Fastest",
+  "Выберите провайдера в списке.": "Choose a provider from the list.",
+  "Нет подтверждённых ответов. Проверьте подключение и доступность DNS в вашей сети.": "No verified responses. Check your connection and DNS availability on this network."
 }

@@ -95,6 +95,52 @@ async function run() {
       throw Error("net::ERR_TUNNEL_CONNECTION_FAILED do-not-record");
     return new Response(null, { status: 204 });
   };
+  const normalFetch = s.fetch;
+  const probes = [];
+  s.fetch = async (url, options) => {
+    probes.push(url);
+    await pause(35);
+    if (url.includes("quad9.net"))
+      return new Response(
+        Buffer.from(
+          "000081800001000100000000076578616d706c6503636f6d0000010001c00c000100010000003c00045db8d822",
+          "hex",
+        ),
+        { headers: { "Content-Type": "application/dns-message" } },
+      );
+    return new Response("not DNS");
+  };
+  await click("#rail [data-action=connect]");
+  await wait(
+    "island Connect without a new tab",
+    'drawer.key==="connect" && state.tabs.length===1 && $("#drawer #setting-dnsProvider")?.length===27',
+  );
+  assert.equal(probes.length, 0);
+  if (process.env.HLS_SITE_CAPTURES) {
+    await pause(350);
+    fs.writeFileSync(
+      join(process.env.HLS_SITE_CAPTURES, "island-connect.png"),
+      (await win.capturePage()).toPNG(),
+    );
+  }
+  await click("#drawer .dns-check");
+  await wait("start resolver test", "state.connect.checks?.running");
+  await wait(
+    "fastest valid reply first",
+    '!state.connect.checks.running && $("#drawer #setting-dnsProvider").options[0].value==="Quad9" && $("#drawer .provider-picker").textContent.includes("1 / 27")',
+  );
+  assert.equal(probes.length, 27);
+  assert.equal(await ui("state.connect.dnsProvider"), "Cloudflare");
+  await ui(
+    '(()=>{const s=$("#drawer #setting-dnsProvider");s.value="AdGuard DNS";s.dispatchEvent(new Event("change"))})()',
+  );
+  await wait(
+    "island can change provider",
+    'state.connect.dnsProvider==="AdGuard DNS" && !state.connect.secureDns',
+  );
+  await click("#drawer .drawer-close");
+  await wait("island dismissed", '$("#drawer").hidden');
+  s.fetch = normalFetch;
   await ui('send("connectSettings")');
   await wait(
     "HLS Connect scroll and focus",

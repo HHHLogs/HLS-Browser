@@ -570,3 +570,42 @@ test("theme values and widget coordinates must be valid before persistence", () 
     assert.equal(s[key], value);
   }
 });
+
+test("restore tab labels from saved titles or exact legacy links without loading background documents", () => {
+  const { Tabs } = require("../dist/tabs");
+  const profile = new Profile(),
+    url = "https://www.example.org/one?q=book";
+  profile.bookmarks = [{ url, title: "Избранное" }];
+  profile.history = [
+    { url, title: "Старое название" },
+    { url: url + "s", title: "История" },
+  ];
+  profile.shortcuts = [{ url: "https://short.example/", title: "Ярлык" }];
+  const tabs = new Tabs(
+    {},
+    { profile },
+    () => assert.fail("Unexpected renderer"),
+    () => {},
+  );
+  tabs.restore({
+    urls: [url, url + "s", url + "ing", "https://short.example/"],
+    index: 0,
+  });
+  assert.deepEqual(
+    tabs.items.map((t) => t.title),
+    ["Избранное", "История", "example.org", "Ярлык"],
+  );
+  const snapshot = tabs.save();
+  assert(tabs.matches(snapshot));
+  tabs.items[0].title = "Новый заголовок";
+  assert(!tabs.matches(snapshot));
+  const fresh = new Tabs(
+    {},
+    { profile },
+    () => assert.fail("Unexpected renderer"),
+    () => {},
+  );
+  fresh.restore(tabs.save());
+  assert.equal(fresh.active.title, "Новый заголовок");
+  assert(!fresh.items.some((t) => t.view));
+});

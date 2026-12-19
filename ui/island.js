@@ -58,7 +58,8 @@ function createIsland(send) {
     path.setAttribute("d", outline(p));
     chevron.style.transform = "rotate(" + 180 * smooth(0.1, 0.8, p) + "deg)";
     for (const [index, button] of buttons.entries()) {
-      const start = 0.45 + index * 0.047;
+      const start =
+        0.45 + index * Math.min(0.047, 0.36 / Math.max(1, buttons.length - 1));
       const amount = smooth(start, start + 0.175, p);
       button.inert = amount < 0.7;
       button.style.opacity = String(amount);

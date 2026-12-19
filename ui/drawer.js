@@ -160,7 +160,10 @@ function createDrawer(send) {
     if (key) {
       host.hidden = false;
       host.dataset.open = key;
-      host.classList.toggle("studio", key === "studio" || key === "themes");
+      host.classList.toggle(
+        "studio",
+        key === "studio" || key === "themes" || key === "connect",
+      );
       bounds();
       updateOrigin();
       const scroll = body.scrollTop;
@@ -169,15 +172,17 @@ function createDrawer(send) {
       const section =
         key === "settings"
           ? settings(data.items, changed ? null : body)
-          : key === "themes"
-            ? themeControls()
-            : key === "studio"
-              ? studioControls()
-              : key === "extensions"
-                ? extensions()
-                : key === "overview"
-                  ? overview()
-                  : library(key, data.items, changed ? null : body);
+          : key === "connect"
+            ? connectPanel()
+            : key === "themes"
+              ? themeControls()
+              : key === "studio"
+                ? studioControls()
+                : key === "extensions"
+                  ? extensions()
+                  : key === "overview"
+                    ? overview()
+                    : library(key, data.items, changed ? null : body);
       body.replaceChildren(section);
       if (!changed && filter && section.querySelector(".filter")) {
         const input = section.querySelector(".filter");
