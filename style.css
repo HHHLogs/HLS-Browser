@@ -288,3 +288,16 @@ li::marker {
     font-size: 15px;
   }
 }
+
+article section {
+  scroll-margin-top: 94px;
+}
+article section + section {
+  border-top: 1px solid var(--line);
+  margin-top: 28px;
+  padding-top: 16px;
+}
+article section + section h2 {
+  font-size: 23px;
+  color: var(--muted);
+}
