@@ -21,3 +21,22 @@ export async function clearSiteData(session: Session, origin: string) {
     ],
   });
 }
+
+// Sites keep a login not only in cookies. The HTTP cache has its own button.
+export async function clearSitesData(
+  session: Pick<Session, "clearData" | "clearStorageData" | "clearAuthCache">,
+) {
+  await session.clearData({
+    dataTypes: [
+      "backgroundFetch",
+      "cookies",
+      "fileSystems",
+      "indexedDB",
+      "localStorage",
+      "serviceWorkers",
+      "webSQL",
+    ],
+  });
+  await session.clearStorageData({ storages: ["cachestorage"] });
+  await session.clearAuthCache();
+}

@@ -19,6 +19,7 @@ export type Snapshot = Pick<
     icons?: { reset: boolean; set: Record<string, string>; remove: string[] };
   };
 export type StorageJob = { file: string; snapshot?: Snapshot };
+export type StorageReply = { error?: string; value?: unknown };
 
 // Serialized by Profile.pending. Open the database only during a transaction,
 // so an idle worker holds no file handles and cannot delay exit.
@@ -79,6 +80,11 @@ export class Storage {
     return result;
   }
   async write(file: string, p: Profile, delta: Set<string>) {
+    if ((await this.send(file, p, delta)) !== "damaged") return;
+    this.previous = undefined;
+    await this.send(file, p, delta);
+  }
+  private async send(file: string, p: Profile, delta: Set<string>) {
     const previous = this.previous;
     const snapshot: Snapshot = {
       welcomeStep: p.welcomeStep,
@@ -102,7 +108,11 @@ export class Storage {
     );
     if (!previous || remove.length || Object.keys(set).length)
       snapshot.icons = { reset: !previous, set, remove };
-    await this.request<void>({ file, snapshot });
+    const outcome = await this.request<"damaged" | undefined>({
+      file,
+      snapshot,
+    });
     this.previous = icons;
+    return outcome;
   }
 }

@@ -7,7 +7,7 @@
     "build": "node scripts/assets.mjs && tsc -p tsconfig.json",
     "start": "npm run build && electron .",
     "dev": "npm start",
-    "test": "npm run build && node --test tests/core.test.cjs tests/updates.test.cjs tests/connect.test.cjs tests/security.test.cjs tests/windows.test.cjs",
+    "test": "npm run build && node --test \"tests/*.test.cjs\"",
     "test:tls": "node --test tests/tls.test.cjs",
     "smoke:tls": "npm run build && node tests/run-smoke.cjs --tls",
     "smoke": "npm run build && node tests/run-smoke.cjs",
