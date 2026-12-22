@@ -637,7 +637,13 @@ function extensionRows() {
     const title = el("div", e.name + " · " + e.version);
     const status = el(
       "small",
-      tr(e.failed ? "Ошибка загрузки" : e.enabled ? "Включено" : "Отключено"),
+      tr(
+        e.failed
+          ? "Расширение не загружено. Проверьте файлы или переустановите из доверенного источника."
+          : e.enabled
+            ? "Включено"
+            : "Отключено",
+      ),
     );
     title.append(el("br"), status);
     const r = row(title);

@@ -450,5 +450,6 @@
   "Интерфейс не отвечает. Несохранённые изменения могут быть потеряны.": "The renderer is unresponsive. Unsaved changes may be lost.",
   "Подождать": "Wait",
   "Перезапустить": "Restart",
-  "Интерфейс несколько раз завершился с ошибкой. Повторить запуск?": "The interface crashed repeatedly. Retry?"
+  "Интерфейс несколько раз завершился с ошибкой. Повторить запуск?": "The interface crashed repeatedly. Retry?",
+  "Расширение не загружено. Проверьте файлы или переустановите из доверенного источника.": "Extension not loaded. Check files or reinstall from a trusted source."
 }

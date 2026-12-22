@@ -1,3 +1,4 @@
+import { signWindows } from "./authenticode.mjs";
 import { packager } from "@electron/packager";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -35,3 +36,5 @@ console.log(
     ignore: /^\/(?!dist(?:\/|$)|ui(?:\/|$)|package\.json$)/,
   }),
 );
+
+signWindows(path.resolve("release/HLS Browser-win32-x64/HLS Browser.exe"));
