@@ -11,6 +11,7 @@
     "test:tls": "node --test tests/tls.test.cjs",
     "smoke:tls": "npm run build && node tests/run-smoke.cjs --tls",
     "smoke": "npm run build && node tests/run-smoke.cjs",
+    "test:release": "node --test tests/release-check.cjs",
     "dist:win": "npm run build && node scripts/windows.mjs",
     "format": "prettier --write src ui scripts tests",
     "installer:win": "npm run dist:win && node scripts/installer.mjs"

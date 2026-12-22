@@ -17,6 +17,10 @@
       <Configuration>Recovery</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
     <ProjectConfiguration Include="Tests|x64">
       <Configuration>Tests</Configuration>
       <Platform>x64</Platform>
@@ -47,14 +51,18 @@
     <HlsMode Condition="'$(Configuration)'=='Recovery'">recovery</HlsMode>
     <HlsMode Condition="'$(Configuration)'=='Migration'">migration</HlsMode>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
-    <LocalDebuggerCommand>$(ProjectDir)node_modules\electron\dist\electron.exe</LocalDebuggerCommand>
+    <HlsElectron>$(ProjectDir)node_modules\electron\dist\electron.exe</HlsElectron>
+    <LocalDebuggerCommand>$(HlsElectron)</LocalDebuggerCommand>
+    <LocalDebuggerCommand Condition="'$(Configuration)'=='Release'">$(ProjectDir)release\HLS Browser-win32-x64\HLS Browser.exe</LocalDebuggerCommand>
     <LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory>
     <LocalDebuggerCommandArguments>"$(ProjectDir)docs\Start-HLS-QA.cjs" $(HlsMode)</LocalDebuggerCommandArguments>
+    <LocalDebuggerCommandArguments Condition="'$(Configuration)'=='Release'">"--user-data-dir=$(LOCALAPPDATA)\HLS-QA\security-015\release"</LocalDebuggerCommandArguments>
   </PropertyGroup>
   <ItemGroup>
     <None Include="docs\Visual-Studio-2026.md" />
     <None Include="docs\Start-HLS-QA.cjs" />
     <None Include="README.md" />
+    <None Include="run.bat" />
     <None Include="package.json" />
     <None Include="package-lock.json" />
     <None Include="tsconfig.json" />
@@ -71,8 +79,8 @@
   </Target>
   <Target Name="PrepareHls" BeforeTargets="Build;Rebuild" DependsOnTargets="RestoreHlsPackages"
           Condition="'$(DesignTimeBuild)' != 'true'">
-    <Exec Condition="!Exists('$(LocalDebuggerCommand)')" Command="call node_modules\.bin\install-electron.cmd" />
-    <Error Condition="!Exists('$(LocalDebuggerCommand)')" Text="HLS Browser: Electron is missing. Check the installation output and GitHub access." />
+    <Exec Condition="!Exists('$(HlsElectron)')" Command="call node_modules\.bin\install-electron.cmd" />
+    <Error Condition="!Exists('$(HlsElectron)')" Text="HLS Browser: Electron is missing. Check the installation output and GitHub access." />
   </Target>
   <Target Name="TestHls" AfterTargets="Build;Rebuild"
           Condition="'$(Configuration)' == 'Tests' and '$(DesignTimeBuild)' != 'true'">
@@ -81,5 +89,12 @@
     <Exec Command="call npm.cmd run smoke:tls" />
     <Exec Command="call npm.cmd run smoke" />
     <Message Importance="high" Text="HLS Browser: ALL TESTS PASSED" />
+  </Target>
+  <!-- Builds the program people will receive and checks that very program. -->
+  <Target Name="ReleaseHls" AfterTargets="Build;Rebuild"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="call npm.cmd run dist:win" />
+    <Exec Command="call npm.cmd run test:release" />
+    <Message Importance="high" Text="HLS Browser: RELEASE BUILT AND CHECKED" />
   </Target>
 </Project>

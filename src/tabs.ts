@@ -9,6 +9,7 @@ import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
 import { connectionLabel, explain } from "./security";
 import { dangerous } from "./shield";
+import { calm } from "./calm";
 import { webRtcPolicy } from "./startup-policy";
 import { guardPopups } from "./user-gesture";
 import { zoomFor } from "./zoom";
@@ -518,6 +519,10 @@ export class Tabs extends Workspace<Tab> {
         guest.zoomFactor = zoomFor(this.ctx.profile, guest.getURL()) / 100;
     }
   }
+  // Some pages change their title many times a second, in every open tab.
+  private retitled = calm(() => {
+    if (!this.win.isDestroyed()) this.changed();
+  }, 250);
   private notice(text: string) {
     this.win.webContents.send("ui", "notice", this.ctx.profile.translate(text));
   }
@@ -649,7 +654,7 @@ export class Tabs extends Workspace<Tab> {
       if (valid() && web(t.url) && w.getURL() === t.url && !t.error) {
         t.title = pageTitle(t.url, title);
         updateTitle();
-        sync();
+        this.retitled();
       }
     });
     const visited = (url: string, sameDocument = false) => {
