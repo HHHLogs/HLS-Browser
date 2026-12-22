@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import type { Attention, PageProcess } from "./priority";
 import type { Context } from "./sessions";
 
 export function excluded(host: string, list: string) {
@@ -39,11 +40,18 @@ export class TabSleep {
   private flight?: Promise<boolean>;
   private ticket = 0;
   private playing = false;
+  private process: PageProcess;
   constructor(
     private w: WebContents,
     private ctx: Context,
     private notify: () => void,
+    shown: (pid: number) => boolean,
+    private attention: Attention,
   ) {
+    this.process = {
+      pid: () => (w.isDestroyed() ? 0 : w.getOSProcessId()),
+      shown,
+    };
     w.on("media-started-playing", () => {
       this.playing = true;
       void this.wake();
@@ -63,6 +71,9 @@ export class TabSleep {
       this.owned = false;
       if (this.frozen && !w.isDestroyed() && !w.isCrashed()) void this.wake();
     });
+  }
+  private ask<T>(work: () => Promise<T>) {
+    return this.attention.during(this.process, () => bounded(work()));
   }
   private blocked() {
     const { w, ctx } = this;
@@ -94,7 +105,7 @@ export class TabSleep {
     try {
       return (
         this.blocked() ||
-        !!(await bounded(
+        !!(await this.ask(() =>
           this.w.executeJavaScriptInIsolatedWorld(1016, [{ code: probe }]),
         ))
       );
@@ -109,7 +120,7 @@ export class TabSleep {
       d.attach();
       this.owned = true;
     }
-    await bounded(d.sendCommand("Page.setWebLifecycleState", { state }));
+    await this.ask(() => d.sendCommand("Page.setWebLifecycleState", { state }));
   }
   private detach() {
     if (!this.owned) return;

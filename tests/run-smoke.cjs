@@ -2,14 +2,21 @@ const { spawnSync } = require("node:child_process");
 const { mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
+// Chromium stops a window that another window covers completely. The checks
+// must not depend on what the person opens meanwhile.
+const covered = "--disable-backgrounding-occluded-windows";
 function run(script, phases) {
   const root = mkdtempSync(path.join(tmpdir(), "hls-test-"));
   try {
     for (const phase of phases) {
-      const child = spawnSync(require("electron"), [script, root, phase], {
-        stdio: "inherit",
-        timeout: 50000,
-      });
+      const child = spawnSync(
+        require("electron"),
+        [script, root, phase, covered],
+        {
+          stdio: "inherit",
+          timeout: 50000,
+        },
+      );
       if (child.error) throw child.error;
       if (child.status !== 0) throw Error("Smoke failed: " + phase);
     }

@@ -6,7 +6,7 @@ const { mkdirSync, writeFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const localAuthority = require("./local-authority.cjs");
-const [root, phase] = process.argv.slice(-2);
+const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.getPreferredSystemLanguages = () => ["ru-RU"];

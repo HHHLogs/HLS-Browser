@@ -14,7 +14,13 @@ for (const dpi of ["1", "1.25", "1.5", "1.75", "2"]) {
   try {
     const result = spawnSync(
       require("electron"),
-      [path.join(__dirname, "ui-review.cjs"), root, dpi],
+      // A window covered by another one must not stop, see run-smoke.cjs.
+      [
+        path.join(__dirname, "ui-review.cjs"),
+        root,
+        dpi,
+        "--disable-backgrounding-occluded-windows",
+      ],
       { timeout: 125000, stdio: "inherit" },
     );
     if (result.status !== 0) throw result.error || Error("DPI " + dpi);

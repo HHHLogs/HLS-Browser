@@ -199,13 +199,15 @@ test("Turbo uses the longer cooldown; disable and dispose clear all pending reco
   c.dispose();
   assert.equal(c.pending, 0);
   let count = 0;
-  const retry = new Recovery(() => true, [5, 10], 200);
+  const retry = new Recovery(() => true, [5, 10], 20000);
   const run = (i) =>
     retry.schedule(1, "ERR_TIMED_OUT", i, () => {
       count++;
       run(i + 1);
     });
   run(0);
+  // A busy computer may be late with the second attempt, never with a third.
+  for (let i = 0; i < 500 && count < 2; i++) await pause(10);
   await pause(100);
   assert.equal(count, 2);
   assert.equal(retry.pending, 0);

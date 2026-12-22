@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Downloads } from "./downloads";
 import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
+import { PageAttention } from "./priority";
 import { Shield } from "./shield";
 import { TrustGuard, type TrustEvent } from "./trust-guard";
 import { installShield, type Raw, type Stopped } from "./session-shield";
@@ -30,6 +31,8 @@ export class Context {
   >();
   gestures = new WeakMap<Electron.WebContents, GestureLog>();
   readonly shield = new Shield();
+  // Pages of one site may share a process, in different windows as well.
+  readonly attention = new PageAttention();
   readonly trust: TrustGuard;
   // Protected sites that answered with a foreign certificate.
   readonly refused = new Set<string>();

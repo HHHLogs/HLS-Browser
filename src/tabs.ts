@@ -239,7 +239,7 @@ export class Tabs extends Workspace<Tab> {
   private closed: Closed[] = [];
   private snapshotTab(t: Tab): Closed {
     const { id, url, title, page, pinned, muted, group, firstPage, resume } = t;
-    const history = t.view?.webContents.navigationHistory;
+    const history = t.view?.webContents?.navigationHistory;
     return {
       id,
       url,
@@ -405,6 +405,14 @@ export class Tabs extends Workspace<Tab> {
     this.dispose(t);
     this.changed();
   }
+  // A site may close the window it has opened, as sign-in pages do. Chromium
+  // destroys the page, and its tab must go as well. A tab that was given a new
+  // page or left by the browser itself has another view by now.
+  vanished(t: Tab, view: WebContentsView) {
+    if (t.view !== view || this.win.isDestroyed()) return;
+    this.dispose(t);
+    this.close(t);
+  }
   private restoreTab(record: Closed, duplicate = false) {
     const { url, page, title, group, muted, firstPage, resume, trail, index } =
       record;
@@ -437,9 +445,10 @@ export class Tabs extends Workspace<Tab> {
     );
   }
   dispose(t: Tab) {
-    const view = t.view;
-    if (view && !view.webContents.isDestroyed())
-      this.ctx.network.recovery.cancel(view.webContents.id);
+    const view = t.view,
+      // A destroyed page leaves its view empty.
+      page = view?.webContents?.isDestroyed() === false && view.webContents;
+    if (page) this.ctx.network.recovery.cancel(page.id);
     t.sleep = undefined;
     t.translation?.pause();
     t.translation = undefined;
@@ -449,8 +458,7 @@ export class Tabs extends Workspace<Tab> {
       this.win.contentView.removeChildView(view);
       this.shown = undefined;
     }
-    if (view && !view.webContents.isDestroyed())
-      view.webContents.close({ waitForBeforeUnload: false });
+    if (page) page.close({ waitForBeforeUnload: false });
   }
   private internal(page: Page, direction: "back" | "forward") {
     this.find(false);
@@ -632,6 +640,8 @@ export class Tabs extends Workspace<Tab> {
     w.once("destroyed", () => {
       for (const [key, id] of this.ctx.busyRequests)
         if (id === contentsId) this.ctx.busyRequests.delete(key);
+      this.ctx.network.recovery.cancel(contentsId);
+      this.vanished(t, view);
     });
     this.bind(w);
     this.ctx.network.metrics.bind(w);
@@ -660,7 +670,18 @@ export class Tabs extends Workspace<Tab> {
     const sync = () => {
       if (valid()) this.changed();
     };
-    t.sleep = new TabSleep(w, this.ctx, sync);
+    t.sleep = new TabSleep(
+      w,
+      this.ctx,
+      sync,
+      (pid) =>
+        this.visible &&
+        this.items.some(
+          ({ view }) =>
+            view?.getVisible() && view.webContents.getOSProcessId() === pid,
+        ),
+      this.ctx.attention,
+    );
     t.translation = new PageTranslation(
       w,
       () =>

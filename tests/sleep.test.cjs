@@ -50,9 +50,24 @@ function setup({
     busyRequests: new Map(),
     profile: { grants, settings: { sleepExcept: except } },
   };
-  const seen = [];
-  const sleep = new TabSleep(page, ctx, () => seen.push(sleep.frozen));
-  return { sleep, page, ctx, flags, steps, seen, debug };
+  const seen = [],
+    raised = [];
+  page.getOSProcessId = () => 70;
+  // Records what the page is asked to do while its process is hurried.
+  const attention = {
+    during: async (process, work) => {
+      raised.push([process.pid(), process.shown(70)]);
+      return work();
+    },
+  };
+  const sleep = new TabSleep(
+    page,
+    ctx,
+    () => seen.push(sleep.frozen),
+    (pid) => pid === 70 && !!flags.shown,
+    attention,
+  );
+  return { sleep, page, ctx, flags, steps, seen, debug, raised };
 }
 const yes = () => true;
 
@@ -96,6 +111,30 @@ test("work, calls and permissions of the owner keep a page awake", async () => {
   // Notifications, the camera or the signing program are useless when frozen.
   for (const key of ["notifications", "media", "geolocation", "localPrograms"])
     await awake({ grants: { "https://desk.example": [key] } });
+});
+test("the page is hurried for the question, for falling asleep and for waking", async () => {
+  const { sleep, raised, flags } = setup();
+  await sleep.freeze(false, yes);
+  assert.deepEqual(raised, [
+    [70, false],
+    [70, false],
+  ]);
+  flags.shown = true;
+  await sleep.wake();
+  assert.deepEqual(raised[2], [70, true]);
+  let pid;
+  const gone = setup();
+  gone.page.executeJavaScriptInIsolatedWorld = async () => {
+    gone.flags.isDestroyed = true;
+    return false;
+  };
+  gone.sleep.attention.during = async (process, work) => {
+    await work();
+    pid = process.pid();
+    return false;
+  };
+  assert.equal(await gone.sleep.freeze(false, yes), false);
+  assert.equal(pid, 0, "a closed page has no process");
 });
 test("showing advertising is not a reason to stay awake, nor are other tabs", async () => {
   const { sleep, ctx, page } = setup({

@@ -366,18 +366,10 @@ async function run() {
       }),
     );
   };
-  // A background tab that does not answer in time stays awake and the window
-  // says so. On a busy computer the user presses again, and so does this test.
+  // One press is enough on a busy computer as well.
   const nap = async (label) => {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      await send("tabSleep", first);
-      for (let n = 0; n < 70; n++) {
-        if (await ui("state.tabs[0].sleeping")) return;
-        await pause(50);
-      }
-      console.log("RETRY", label);
-    }
-    throw Error(label);
+    await send("tabSleep", first);
+    await wait(label, "state.tabs[0].sleeping");
   };
   await send("setting", "turboMode", false);
   await wait("normal mode", "!state.settings.turboMode");

@@ -496,6 +496,40 @@ async function test() {
     "recover",
   );
   const recovered = win.contentView.children[0].webContents;
+  // A sign-in page closes the window that the site has opened for it.
+  const opened = await ui("state.tabs.length");
+  await recovered.executeJavaScript(
+    `document.body.innerHTML='<button style="position:fixed;inset:0;width:100%;height:100%" onclick="window.open(location.origin+\\'/signed-in\\')">Sign in</button>'`,
+  );
+  recovered.focus();
+  for (const type of ["mouseDown", "mouseUp"])
+    recovered.sendInputEvent({
+      type,
+      x: 90,
+      y: 90,
+      button: "left",
+      clickCount: 1,
+    });
+  const signIn = () =>
+    webContents
+      .getAllWebContents()
+      .find((w) => w.getURL() === base + "/signed-in" && !w.isLoading());
+  await until(() => !!signIn(), "sign-in window");
+  await until(
+    async () => (await ui("state.tabs.length")) === opened + 1,
+    "sign-in tab",
+  );
+  signIn()
+    .executeJavaScript("window.close()")
+    .catch(() => {});
+  await until(
+    async () => (await ui("state.tabs.length")) === opened,
+    "a page that closed itself leaves no tab",
+  );
+  await until(
+    () => ui(`current.url===${JSON.stringify(base + "/restored")}`),
+    "the site that opened it is shown again",
+  );
   await recovered.executeJavaScript('document.title="Сохранённый заголовок"');
   await until(
     () => ui('current.title==="Сохранённый заголовок"'),
