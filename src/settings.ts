@@ -1,3 +1,4 @@
+import { sessionSnapshot, restorable } from "./privacy";
 import { connectDefaults, providers, type Provider } from "./connect";
 import { validRecord, type Installed } from "./extensions";
 import type { SavedSpace } from "./tabs";
@@ -228,12 +229,14 @@ export class Profile {
         icons: this.icons,
         studio: this.studio,
         settings,
-        history,
+        history: history.filter((item) => restorable(item.url, true)),
         bookmarks,
         shortcuts,
         grants,
         transfers,
-        windows,
+        windows: settings.restore
+          ? sessionSnapshot(windows, settings.saveHistory)
+          : [],
       });
       const writing = this.pending.then(async () => {
         await writeFile(file + ".tmp", data, { mode: 0o600 });

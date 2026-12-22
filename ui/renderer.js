@@ -734,6 +734,14 @@ function settings(grants, previous) {
   group(
     tr("При запуске"),
     setting(tr("Восстанавливать окна и вкладки"), "restore"),
+    row(
+      el(
+        "small",
+        tr(
+          "Адреса открытых вкладок сохраняются отдельно. При отключённой истории адреса с параметрами или фрагментом не восстанавливаются.",
+        ),
+      ),
+    ),
   );
   group("HLS Connect", ...connectRows(setting));
   group(

@@ -1818,14 +1818,17 @@ export class Browser {
         )
           return;
         if (a === "history") {
-          for (const browser of windows)
+          for (const browser of windows) {
+            if (browser.base === ctx) browser.standard.clearClosed();
             if (browser.ctx === ctx) {
               browser.tabs.clearClosed();
               browser.dismissSuggestions();
               browser.send("icons", {});
             }
+          }
           p.history = [];
           p.icons = {};
+          await p.flush();
         }
         if (a === "cookies")
           await ctx.session.clearStorageData({ storages: ["cookies"] });

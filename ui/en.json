@@ -444,5 +444,6 @@
   "Просмотреть сертификат": "View certificate",
   "Сертификаты и безопасность": "Certificates and security",
   "Проверить в Windows": "Check Windows stores",
-  "Инструкция на Госуслугах": "Instructions on Gosuslugi"
+  "Инструкция на Госуслугах": "Instructions on Gosuslugi",
+  "Адреса открытых вкладок сохраняются отдельно. При отключённой истории адреса с параметрами или фрагментом не восстанавливаются.": "Open tab addresses are saved separately. When history is off, URLs with queries or fragments are not restored."
 }
