@@ -531,5 +531,8 @@
   "Сайт не ответил за отведённое время. Он может быть перегружен или недоступен в вашей сети.": "The site did not answer in time. It may be overloaded or unavailable in your network.",
   "Сайт не принимает соединение.": "The site does not accept connections.",
   "Не отвечает прокси-сервер из настроек Windows.": "The proxy server from Windows settings does not answer.",
-  "Нет подключения к интернету.": "There is no internet connection."
+  "Нет подключения к интернету.": "There is no internet connection.",
+  "Журнал ошибок. Адресов сайтов и паролей в нём нет.": "Error journal. It contains no site addresses or passwords.",
+  "Открыть папку": "Open folder",
+  "Журнал пока пуст": "The journal is empty so far"
 }

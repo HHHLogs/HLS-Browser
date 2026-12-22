@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
 
 import sharp from "sharp";
 import pngToIco from "png-to-ico";
+import { fresh } from "./fresh.mjs";
 const output = "ui/generated";
 await mkdir(output, { recursive: true });
 const names =
@@ -34,28 +35,6 @@ await copyFile(
   "node_modules/lucide-static/LICENSE",
   output + "/lucide-license.txt",
 );
-// Only remove transparent padding. All output sizes use the same square canvas.
-const image = sharp("assets/file_00000000da8c81f9a1852b1aeb688aaf.png").extract(
-  { left: 155, top: 158, width: 920, height: 920 },
-);
-// The wordmark is the only non-interactive crop from the reference.
-await sharp("assets/file_00000000170881f992f110f8a772cd3d.webp")
-  .extract({ left: 515, top: 226, width: 530, height: 198 })
-  .png()
-  .toFile(output + "/wordmark.png");
-const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
-const images = await Promise.all(
-  sizes.map((size) =>
-    image
-      .clone()
-      .resize(size, size, { fit: "contain", background: "#0000" })
-      .png()
-      .toBuffer(),
-  ),
-);
-await writeFile(output + "/app.ico", await pngToIco(images));
-await writeFile(output + "/app.png", images.at(-1));
-
 // Local brand artwork from SVG Logos (CC0). No requests to providers during setup.
 const logos = JSON.parse(
   await readFile("node_modules/@iconify-json/logos/icons.json", "utf8"),
@@ -75,7 +54,6 @@ for (const name of ["bing", "google-icon", "duckduckgo", "yandex-ru"]) {
 }
 const dictionary = await readFile("ui/en.json", "utf8");
 await writeFile(output + "/locale.js", "const english=" + dictionary + ";");
-await import("./pixel-assets.mjs");
 
 // Reuse the real rail markup and animation in the transparent native overlay.
 const island = (await readFile("ui/index.html", "utf8")).match(
@@ -91,18 +69,68 @@ ${["style", "light", "night", "shell", "personal"].map((name) => '<link rel="sty
 <script src="locale.js"></script><script src="../island.js"></script><script src="../island-view.js"></script></body></html>`,
 );
 
-// Ship compressed backgrounds and separate thumbnails so opening Themes
-// doesn't decode four full-resolution landscapes.
-for (const name of ["jade", "iris", "rose", "amber", "morning", "landscape"]) {
-  const bundled = ["landscape", "morning"].includes(name);
-  const source = sharp(
-    bundled ? "ui/" + name + ".png" : "assets/wallpapers/" + name + ".png",
+// Drawing the pictures takes most of the build, and they rarely change.
+const wallpapers = ["jade", "iris", "rose", "amber", "morning", "landscape"];
+const bundled = (name) => ["landscape", "morning"].includes(name);
+const wallpaper = (name) =>
+  bundled(name) ? "ui/" + name + ".png" : "assets/wallpapers/" + name + ".png";
+const drawn = await fresh(
+  output + "/.pictures",
+  [
+    "scripts/assets.mjs",
+    "scripts/pixel-assets.mjs",
+    "package-lock.json",
+    "assets/file_00000000da8c81f9a1852b1aeb688aaf.png",
+    "assets/file_00000000170881f992f110f8a772cd3d.webp",
+    "assets/file_0000000044e881f994686f762067b333.png",
+    ...wallpapers.map(wallpaper),
+  ],
+  [
+    ...["app.ico", "app.png", "wordmark.png", "cyrillic.woff2", "latin.woff2"],
+    ...["pixelify-license.txt", "pixel-brand.png", "pixel-hls.png"],
+    ...["pixel-ridge.png", "pixel-mask.png"],
+    ...wallpapers.map((name) => name + "-small.webp"),
+    ...wallpapers.filter((name) => !bundled(name)).map((n) => n + ".webp"),
+  ].map((file) => output + "/" + file),
+  draw,
+);
+console.log(drawn ? "Pictures drawn" : "Pictures are up to date");
+
+async function draw() {
+  // Only remove transparent padding. All output sizes use the same square canvas.
+  const image = sharp(
+    "assets/file_00000000da8c81f9a1852b1aeb688aaf.png",
+  ).extract({ left: 155, top: 158, width: 920, height: 920 });
+  // The wordmark is the only non-interactive crop from the reference.
+  await sharp("assets/file_00000000170881f992f110f8a772cd3d.webp")
+    .extract({ left: 515, top: 226, width: 530, height: 198 })
+    .png()
+    .toFile(output + "/wordmark.png");
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+  const images = await Promise.all(
+    sizes.map((size) =>
+      image
+        .clone()
+        .resize(size, size, { fit: "contain", background: "#0000" })
+        .png()
+        .toBuffer(),
+    ),
   );
-  await source
-    .clone()
-    .resize(320, 170)
-    .webp({ quality: 80 })
-    .toFile(output + "/" + name + "-small.webp");
-  if (!bundled)
-    await source.webp({ quality: 91 }).toFile(output + "/" + name + ".webp");
+  await writeFile(output + "/app.ico", await pngToIco(images));
+  await writeFile(output + "/app.png", images.at(-1));
+
+  await import("./pixel-assets.mjs");
+
+  // Ship compressed backgrounds and separate thumbnails so opening Themes
+  // doesn't decode four full-resolution landscapes.
+  for (const name of wallpapers) {
+    const source = sharp(wallpaper(name));
+    await source
+      .clone()
+      .resize(320, 170)
+      .webp({ quality: 80 })
+      .toFile(output + "/" + name + "-small.webp");
+    if (!bundled(name))
+      await source.webp({ quality: 91 }).toFile(output + "/" + name + ".webp");
+  }
 }

@@ -574,7 +574,16 @@ async function run() {
   await check("site menu for current origin", () =>
     template?.some((i) => i.label === base),
   );
-  assert.equal(template.filter((i) => i.type === "checkbox").length, 3);
+  assert.deepEqual(
+    template.filter((i) => i.type === "checkbox").map((i) => i.label),
+    [
+      "Уведомления",
+      "Камера и микрофон",
+      "Геолокация",
+      "Доступ к программам на этом компьютере",
+      "Разрешить рекламу и счётчики",
+    ],
+  );
   assert(
     template.filter((i) => i.type === "checkbox").every((i) => !i.enabled),
   );

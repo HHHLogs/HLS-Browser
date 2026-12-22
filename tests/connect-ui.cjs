@@ -76,12 +76,27 @@ async function run() {
   const s = session.fromPartition("persist:hls");
   assert.equal(registrations.length, 1);
   const rule = registrations[0];
-  assert(rule.filter.urls.includes("*://*.doubleclick.net/*"));
-  for (const resourceType of ["mainFrame", "script"]) {
+  assert.deepEqual(rule.filter.urls, ["<all_urls>"]);
+  const decide = (url, resourceType) => {
     let decision;
-    rule.callback({ resourceType }, (value) => (decision = value));
-    assert.equal(decision.cancel, resourceType === "script");
+    rule.callback(
+      {
+        url,
+        resourceType,
+        method: "GET",
+        initiatorOrigin: "https://a.example",
+      },
+      (value) => (decision = value),
+    );
+    return !!decision.cancel;
+  };
+  for (const host of ["ad.doubleclick.net", "www.googletagmanager.com"]) {
+    assert.equal(decide("https://" + host + "/x", "script"), true);
+    assert.equal(decide("https://" + host + "/x", "mainFrame"), false);
   }
+  assert.equal(decide("https://cdn.example/x", "script"), false);
+  // The one listener also keeps sites away from this computer.
+  assert.equal(decide("http://127.0.0.1:9/x", "xhr"), true);
   console.log("PASS Connect preserves AdBlock and main-frame exception");
   const requests = [];
   s.resolveHost = async (host, options) => {

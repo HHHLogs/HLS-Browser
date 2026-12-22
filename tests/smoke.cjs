@@ -6,8 +6,12 @@ const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { setTimeout: wait } = require("node:timers/promises");
 const [root, phase] = process.argv.slice(2);
-if (phase === "restart")
-  app.commandLine.appendSwitch("force-prefers-reduced-motion");
+// Explicit in both cases: remote desktop asks Windows programs not to animate.
+app.commandLine.appendSwitch(
+  phase === "restart"
+    ? "force-prefers-reduced-motion"
+    : "force-prefers-no-reduced-motion",
+);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.setPath("downloads", root);

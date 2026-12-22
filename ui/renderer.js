@@ -793,6 +793,10 @@ function settings(grants, previous) {
       button(tr("Открыть центр безопасности"), () => send("authorities")),
     ),
     row(
+      el("span", tr("Журнал ошибок. Адресов сайтов и паролей в нём нет.")),
+      button(tr("Открыть папку"), () => send("openLogs")),
+    ),
+    row(
       button(tr("Инструкция на Госуслугах"), () =>
         send("openLink", "https://www.gosuslugi.ru/crt"),
       ),

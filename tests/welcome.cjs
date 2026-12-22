@@ -7,8 +7,12 @@ const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.getPreferredSystemLanguages = () => ["ru-RU"];
-if (phase === "done")
-  app.commandLine.appendSwitch("force-prefers-reduced-motion");
+// Explicit in both cases: remote desktop asks Windows programs not to animate.
+app.commandLine.appendSwitch(
+  phase === "done"
+    ? "force-prefers-reduced-motion"
+    : "force-prefers-no-reduced-motion",
+);
 // Never alter host defaults from an automated test.
 let requests = 0;
 require("../dist/default-browser").requestDefaultBrowser = async () => {

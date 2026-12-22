@@ -7,8 +7,12 @@ const assert = require("node:assert/strict");
 const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
-if (phase === "nightRestart")
-  app.commandLine.appendSwitch("force-prefers-reduced-motion");
+// Explicit in both cases: remote desktop asks Windows programs not to animate.
+app.commandLine.appendSwitch(
+  phase === "nightRestart"
+    ? "force-prefers-reduced-motion"
+    : "force-prefers-no-reduced-motion",
+);
 require("../dist/main");
 const profile = () => JSON.parse(readFileSync(path.join(root, "profile.json")));
 async function until(fn, label) {

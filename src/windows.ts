@@ -31,6 +31,7 @@ import {
   BrowserWindow,
   dialog,
   clipboard,
+  shell,
   ipcMain,
   powerMonitor,
   Menu,
@@ -1284,6 +1285,12 @@ export class Browser {
       case "openBackground":
         if (typeof a === "string" && web(a)) x.add(a, "home", false);
         return;
+      case "openLogs": {
+        const logs = path.join(app.getPath("userData"), "logs");
+        // A folder only: nothing from the page or profile can be launched.
+        if (await shell.openPath(logs)) this.send("notice", "Журнал пока пуст");
+        return;
+      }
       case "openDangerous":
         if (
           t.url === a &&

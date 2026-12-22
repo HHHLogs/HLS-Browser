@@ -6,8 +6,12 @@ const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.getPreferredSystemLanguages = () => ["ru-RU"];
-if (phase === "pixelReduced")
-  app.commandLine.appendSwitch("force-prefers-reduced-motion");
+// Explicit in both cases: remote desktop asks Windows programs not to animate.
+app.commandLine.appendSwitch(
+  phase === "pixelReduced"
+    ? "force-prefers-reduced-motion"
+    : "force-prefers-no-reduced-motion",
+);
 const server = createServer((req, res) => {
   res.setHeader("Content-Type", "text/html");
   res.end("<title>Page " + req.url + "</title><input>");
