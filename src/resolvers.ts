@@ -94,7 +94,7 @@ function validAnswer(data: Buffer) {
   }
   return false;
 }
-async function checkEndpoint(
+export async function checkEndpoint(
   session: Pick<Session, "fetch">,
   template: string,
   signal: AbortSignal,

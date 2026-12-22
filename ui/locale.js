@@ -4,7 +4,8 @@ function tr(text) {
     : text;
 }
 function optionLabel(key, value) {
-  if (key === "language") return value === "ru" ? "Русский" : "English";
+  if (key === "language" || key === "translationTarget")
+    return value === "ru" ? "Русский" : "English";
   if (key === "theme") return tr(value === "light" ? "Светлая" : "Тёмная");
   return tr(value) + (key === "zoom" ? "%" : "");
 }

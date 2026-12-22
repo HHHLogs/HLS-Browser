@@ -41,10 +41,7 @@ function bookmarkEditor({ original, count, folders }) {
   folder.placeholder = tr(
     count ? "Укажите название папки" : "Без папки или название новой папки",
   );
-  const list = el("datalist");
-  list.id = "folder-names";
-  for (const name of folders) list.append(new Option(name, name));
-  folder.setAttribute("list", list.id);
+  nameOptions(folder, folders);
   const problem = el("p");
   problem.setAttribute("role", "alert");
   const tools = el("div", null, "tools");
@@ -58,7 +55,7 @@ function bookmarkEditor({ original, count, folders }) {
   const accept = el("button", tr("Сохранить"), "primary");
   accept.type = "submit";
   tools.append(accept);
-  form.append(list, problem, tools);
+  form.append(problem, tools);
   form.onsubmit = (e) => {
     e.preventDefault();
     send("saveBookmark", Object.fromEntries(new FormData(form)));

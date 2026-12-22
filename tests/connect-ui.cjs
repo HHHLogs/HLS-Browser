@@ -73,13 +73,90 @@ async function run() {
   await wait("welcome", '!!document.querySelector("[data-move=skip]")');
   await click("[data-move=skip]");
   await wait("welcome closed", '!$("#welcome").open');
+  const capture = async (name) => {
+    if (!process.env.HLS_CONNECT_CAPTURES) return;
+    await pause(400);
+    fs.writeFileSync(
+      join(process.env.HLS_CONNECT_CAPTURES, name + ".png"),
+      (await win.capturePage()).toPNG(),
+    );
+  };
+  await click("#smart-connect");
+  await wait(
+    "quick panel without new tab",
+    'drawer.key==="smart"&&!!$("#smart-auto")&&state.tabs.length===1',
+  );
+  await capture("standard");
+  assert.equal(await ui("streamLabel({loadMs:60})"), "Не проверено");
+  assert.equal(
+    await ui("streamLabel({loadMs:60,player:true,mediaError:2})"),
+    "Страница доступна, видеопоток недоступен",
+  );
+  assert.equal(
+    await ui(
+      "streamLabel({player:true,playing:true,activeMs:30000,frames:400,dropped:1,ready:4,ahead:2})",
+    ),
+    "Стабильное воспроизведение",
+  );
+  assert.equal(
+    await ui("smartPhase({...state.connect,checkedAt:Date.now()-610000})"),
+    "Данные устарели",
+  );
+  console.log("PASS page, stream and stale data are distinct");
+  await ui(
+    'send("setting","smartAuto",1);send("setting","dnsBackup","https://bad.invalid");send("connectCheck","https://bad.invalid")',
+  );
+  await pause(120);
+  assert(
+    await ui(
+      "!state.settings.smartAuto&&!state.settings.dnsBackup&&!state.connect.checkedAt",
+    ),
+  );
+  await click("#smart-connect");
+  await ui('send("toggleNight")');
+  await wait(
+    "night palette",
+    'document.documentElement.dataset.theme==="night"',
+  );
+  await click("#smart-connect");
+  await wait("night panel", 'drawer.key==="smart"');
+  await capture("night");
+  await click("#smart-connect");
+  await ui('send("toggleNight");$(".logo").click()');
+  await wait("private mode", "state.pixel&&!pixelSwitch.pending");
+  await click("#smart-connect");
+  await wait(
+    "private quick panel",
+    'drawer.key==="smart"&&state.connect.profiles.length===0',
+  );
+  await capture("pixel");
+  await click(".smart-details");
+  await wait(
+    "private read-only DoH",
+    'drawer.key==="smartDetails"&&!$("#setting-dnsBackup")',
+  );
+  await ui(
+    'send("setting","dnsBackup","Quad9");send("setting","videoDiagnostics",true)',
+  );
+  await wait(
+    "temporary video consent",
+    "state.settings.videoDiagnostics&&!state.settings.dnsBackup",
+  );
+  await ui('$(".logo").click()');
+  await wait(
+    "isolation",
+    "!state.pixel&&!pixelSwitch.pending&&!state.settings.videoDiagnostics",
+  );
   const s = session.fromPartition("persist:hls");
   assert.equal(registrations.length, 1);
   const rule = registrations[0];
-  assert(rule.filter.urls.includes("*://*.doubleclick.net/*"));
+  assert(rule.filter.urls.includes("https://*/*"));
   for (const resourceType of ["mainFrame", "script"]) {
     let decision;
-    rule.callback({ resourceType }, (value) => (decision = value));
+    rule.callback(
+      { resourceType, url: "https://ad.doubleclick.net/pixel" },
+      (value) => (decision = value),
+    );
     assert.equal(decision.cancel, resourceType === "script");
   }
   console.log("PASS Connect preserves AdBlock and main-frame exception");
@@ -96,6 +173,92 @@ async function run() {
     return new Response(null, { status: 204 });
   };
   const normalFetch = s.fetch;
+  s.fetch = async () => new Response(null, { status: 200 });
+  await click("#smart-connect");
+  await wait(
+    "quick panel reopened",
+    'drawer.key==="smart"&&!!$("#smart-auto")',
+  );
+  await click("#smart-auto");
+  await wait(
+    "automatic profile",
+    'state.connect.phase==="Connected"&&state.connect.profiles.length===1',
+  );
+  await click(".smart-details");
+  await wait(
+    "quick settings in drawer",
+    'drawer.key==="smartDetails"&&!!$("#setting-smartAuto")',
+  );
+  // Use Chromium's real process-wide configuration, but deterministic
+  // probes. Only the candidate policy can resolve the fixture hosts.
+  const previousResolve = s.resolveHost,
+    previousProxy = s.resolveProxy;
+  s.resolveProxy = async () => "DIRECT";
+  const candidate = () =>
+    applied.at(-1).secureDnsServers?.[0] === "https://dns.quad9.net/dns-query";
+  s.resolveHost = async () => {
+    if (!candidate()) throw Error("net::ERR_NAME_NOT_RESOLVED");
+    return { endpoints: [{}] };
+  };
+  let answers = 0;
+  s.fetch = async (url, options) => {
+    if (options.method === "POST") {
+      assert.equal(url, "https://dns.quad9.net/dns-query");
+      answers++;
+      return new Response(
+        Buffer.from(
+          "000081800001000100000000076578616d706c6503636f6d0000010001c00c000100010000003c00045db8d822",
+          "hex",
+        ),
+        { headers: { "content-type": "application/dns-message" } },
+      );
+    }
+    if (!candidate()) throw Error("net::ERR_NAME_NOT_RESOLVED");
+    return new Response(null, { status: 200 });
+  };
+  await click("#setting-secureDns");
+  await wait("strict primary", "state.connect.secureDns");
+  await ui(
+    '(()=>{const p=$("#setting-dnsBackup");p.value="Quad9";p.dispatchEvent(new Event("change"))})()',
+  );
+  await wait(
+    "verified strict DNS switch",
+    'state.connect.reason==="switched"&&state.connect.dnsProvider==="Quad9"&&$("#setting-dnsBackup").value==="Cloudflare"',
+  );
+  assert.equal(answers, 2);
+  assert(candidate() && applied.at(-1).secureDnsMode === "secure");
+  s.resolveHost = previousResolve;
+  s.resolveProxy = previousProxy;
+  await click("#setting-smartAuto");
+  await wait("auto disabled", "!state.settings.smartAuto");
+  await click("#setting-secureDns");
+  await wait("strict policy reset by user", "!state.connect.secureDns");
+  await ui('send("setting","dnsProvider","Cloudflare")');
+  await wait(
+    "primary cannot be backup",
+    'state.connect.dnsProvider==="Cloudflare"&&!state.connect.dnsBackup',
+  );
+  await click(".reset-profiles");
+  await wait("reset profiles", "!state.connect.profiles.length");
+  await click("#setting-connectEnabled");
+  await wait(
+    "diagnostics off",
+    '!state.connect.enabled&&$(".connect-check").disabled',
+  );
+  await click("#setting-connectEnabled");
+  await wait("diagnostics on", "state.connect.enabled");
+  await ui('send("setting","turboMode",true)');
+  await wait("Turbo", "state.settings.turboMode");
+  await click("#smart-connect");
+  await wait("closed", "!drawer.key");
+  await click("#smart-connect");
+  await wait(
+    "no Turbo poll",
+    'drawer.key==="smart"&&sampleTimer===undefined&&!$("#drawer").getAnimations({subtree:true}).length',
+  );
+  await click("#smart-connect");
+  await ui('send("setting","turboMode",false)');
+  requests.length = 0;
   const probes = [];
   s.fetch = async (url, options) => {
     probes.push(url);
@@ -231,6 +394,56 @@ async function run() {
     "undefined",
   );
   console.log("PASS isolated playback events");
+  // Chromium records a local VP8 clip from a canvas, then decodes it through
+  // HTMLVideoElement. No microphone, camera, remote content or hidden window.
+  const decoded = await page.executeJavaScriptInIsolatedWorld(1208, [
+    {
+      code: `
+    (async()=>{
+      const v=document.createElement("video");
+      document.body.prepend(v); v.muted=true;
+      const c=document.createElement("canvas");c.width=320;c.height=180;
+      const ctx=c.getContext("2d");
+      const stream=c.captureStream(24),rec=new MediaRecorder(stream,{mimeType:"video/webm;codecs=vp8"});
+      const clip=new Promise(resolve=>rec.ondataavailable=e=>resolve(e.data));
+      rec.start();
+      for(let i=0;i<18;i++){
+        ctx.fillStyle=i%2?"#001529":"#063962";ctx.fillRect(0,0,320,180);
+        await new Promise(r=>setTimeout(r,55));
+      }
+      rec.stop();
+      const url=URL.createObjectURL(await clip);
+      stream.getTracks().forEach(t=>t.stop());
+      v.src=url;await v.play();
+      await new Promise(r=>setTimeout(r,260));
+      const stats=globalThis.hlsPlayback();
+      globalThis.hlsStop(); v.pause();v.remove(); URL.revokeObjectURL(url);
+      return {...stats,detached:!globalThis.hlsPlayback};
+    })()
+  `,
+    },
+  ]);
+  assert.equal(decoded.width, 320);
+  assert.equal(decoded.height, 180);
+  assert(
+    decoded.detached &&
+      decoded.frames > 0 &&
+      decoded.ready >= 2 &&
+      decoded.firstMs >= 0,
+  );
+  assert.equal(await page.executeJavaScript("typeof window.hls"), "undefined");
+  console.log(
+    "PASS local VP8 decoding, observer teardown and no guest IPC",
+    decoded.width,
+    decoded.height,
+    decoded.frames,
+  );
+  const invalidTls = url.replace("http:", "https:");
+  await assert.rejects(
+    session.defaultSession.fetch(invalidTls),
+    /ERR_SSL_PROTOCOL_ERROR/,
+  );
+  console.log("PASS Chromium rejects invalid TLS endpoint");
   await ui('send("close")');
   await wait("back to settings", '!!$("#setting-autoRecover")');
   await click("#setting-autoRecover");

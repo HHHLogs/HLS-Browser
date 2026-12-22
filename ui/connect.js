@@ -67,7 +67,8 @@ function connectRows(setting) {
               ? "Сеть сменилась"
               : "Сеть подключена",
     );
-    status.dataset.online = String(online);
+    status.dataset.online = String(online && info.enabled);
+    if (!info.enabled) status.textContent = tr("Отключено");
     const dnsState = busy
       ? "Проверка…"
       : !values.length
@@ -82,7 +83,45 @@ function connectRows(setting) {
       " · " +
       tr(dnsState) +
       (checkedAt ? " · " + new Date(checkedAt).toLocaleTimeString() : "");
-    test.disabled = busy;
+    test.disabled = busy || !info.enabled || info.checks?.running;
+    inspect.disabled = !info.enabled;
+    if (backup) {
+      backup.value = info.dnsBackup;
+      backup.disabled = !secureDns || info.trial;
+      for (const entry of backup.options)
+        entry.disabled = entry.value === dnsProvider;
+    }
+    const history = info.profiles;
+    reset.disabled = !history.length;
+    profileInfo.textContent = history
+      .map(
+        (x) =>
+          (x.provider || tr("Обычный DNS")) +
+          " · " +
+          routeLabel(x) +
+          " · " +
+          new Date(x.checkedAt).toLocaleString() +
+          " · DNS " +
+          ms(x.latencyMs) +
+          " · " +
+          x.successes +
+          " / " +
+          x.failures,
+      )
+      .join("\n");
+    summary.textContent = [
+      smartPhase(info),
+      smartReason(info),
+      routeLabel(info),
+      tr("Другой доверенный маршрут не настроен."),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (!info.enabled) samples.replaceChildren();
+    for (const key of ["smartAuto", "autoRecover", "videoDiagnostics"]) {
+      const input = card.querySelector("#setting-" + key);
+      if (input) input.disabled = !info.enabled;
+    }
     test.textContent = tr(busy ? "Проверка…" : "Проверить сеть");
     boxes.replaceChildren();
     for (const key of ["youtube", "telegram"]) {
@@ -125,6 +164,8 @@ function connectRows(setting) {
           serviceName(s.service) + " · " + s.seconds + " " + tr("сек."),
         ),
       );
+      line(block, "Текущий замер", new Date(s.measuredAt).toLocaleTimeString());
+      line(block, "Протокол", s.protocol || "—");
       for (const [name, value] of [
         ["Соединение", s.connectionMs],
         ["TLS", s.tlsMs],
@@ -193,6 +234,45 @@ function connectRows(setting) {
           "Загрузка фрагментов",
           s.mbps == null ? "—" : s.mbps + " " + tr("Мбит/с"),
         );
+        line(block, "Видеопоток", streamLabel(s));
+        if (s.player) {
+          line(
+            block,
+            "Буфер / readyState",
+            s.ahead + " " + tr("сек.") + " / " + s.ready,
+          );
+          line(
+            block,
+            "Воспроизведение",
+            Math.round(s.activeMs / 1000) + " " + tr("сек."),
+          );
+          if (s.codec) line(block, "Кодек", s.codec);
+          if (s.cpu != null)
+            line(block, "CPU процесса", s.cpu.toFixed(1) + "%");
+          if (s.latestMbps != null)
+            line(
+              block,
+              "Последний фрагмент",
+              s.latestMbps + " " + tr("Мбит/с"),
+            );
+          if (s.stalling && s.ahead < 1)
+            block.append(
+              el(
+                "small",
+                tr("Буфер пуст. Проверьте сеть и ответы медиасервера."),
+              ),
+            );
+        }
+        if (s.mediaBlocked)
+          block.append(
+            el(
+              "small",
+              tr(
+                "AdBlock заблокировал медиазапрос. Возможен конфликт фильтрации.",
+              ),
+            ),
+          );
+        if (s.mediaFailed) line(block, "Ошибки медиазапросов", s.mediaFailed);
         if (s.mediaError)
           block.append(
             el(
@@ -219,7 +299,34 @@ function connectRows(setting) {
       samples.append(block);
     }
   };
-  card.append(row(title, test));
+  const summary = el("small"),
+    profileInfo = el("small");
+  profileInfo.style.whiteSpace = "pre-line";
+  const reset = button(
+    tr("Сбросить"),
+    () => send("resetNetwork"),
+    "reset-profiles",
+  );
+  let backup;
+  card.append(
+    row(title, test),
+    summary,
+    setting("HLS Connect", "connectEnabled"),
+    setting("Smart Auto", "smartAuto"),
+    el(
+      "small",
+      tr(
+        "Smart Auto проверяет DNS и HTTPS YouTube и Telegram Web без cookies.",
+      ),
+    ),
+    setting(tr("Измерять видео YouTube"), "videoDiagnostics"),
+    el(
+      "small",
+      tr(
+        "Только во время просмотра. Замеры остаются в памяти вкладки. Turbo отключает измерение скорости.",
+      ),
+    ),
+  );
   if (!state.incognito) {
     const dns = setting(tr("Защищённый DNS"), "secureDns");
     dns.firstChild.append(
@@ -230,7 +337,26 @@ function connectRows(setting) {
         ),
       ),
     );
-    card.append(dns, picker);
+    backup = el("select");
+    backup.ariaLabel = tr("Резервный DNS");
+    backup.id = "setting-dnsBackup";
+    backup.add(new Option(tr("Не использовать"), ""));
+    for (const group of state.connect.groups ?? [])
+      for (const name of group.names) backup.add(new Option(name, name));
+    backup.onchange = () => send("setting", "dnsBackup", backup.value);
+    card.append(
+      dns,
+      picker,
+      row(el("span", backup.ariaLabel), backup),
+      el(
+        "small",
+        tr(
+          "При сбое DNS Smart Auto может поменять основной и резервный DoH местами во всех окнах после проверки. Без перехода на обычный DNS.",
+        ),
+      ),
+      row(el("span", tr("Профили · успехи / ошибки")), reset),
+      profileInfo,
+    );
   } else
     card.append(
       row(
@@ -294,6 +420,8 @@ function providerPicker() {
   host.sync = (info) => {
     if (!info.groups || !info.checks) return;
     const { timings, running } = info.checks;
+    action.disabled = info.busy || !info.enabled;
+    select.disabled = info.trial;
     const names = info.groups.flatMap((g) => g.names);
     const tested = Object.keys(timings).length;
     const available = names
@@ -355,4 +483,246 @@ function providerPicker() {
             );
   };
   return host;
+}
+
+// The quick panel samples only the current workspace, never an external URL.
+let sampleTimer,
+  monitoring = false;
+function monitorConnect(key) {
+  if (key !== undefined) monitoring = key === "smart";
+  clearInterval(sampleTimer);
+  sampleTimer = undefined;
+  if (effects.deep || !monitoring || document.hidden || !state?.connect.enabled)
+    return;
+  send("serviceSamples");
+  if (!state.settings.turboMode)
+    sampleTimer = setInterval(() => {
+      send("serviceSamples");
+      $("#drawer .connect")?.syncNetwork(state.connect);
+    }, 5000);
+}
+document.addEventListener("visibilitychange", () => monitorConnect());
+function smartIndicator(info) {
+  const button = $("#smart-connect");
+  button.ariaBusy = String(info.busy);
+  button.dataset.disabled = String(!info.enabled);
+  if (
+    monitoring &&
+    (info.enabled !== button.lastEnabled ||
+      state.settings.turboMode !== button.lastTurbo ||
+      state.active !== button.lastActive ||
+      info.video !== button.lastVideo)
+  ) {
+    $("#drawer[data-open=smart] .connect")?.syncSamples([]);
+    monitorConnect();
+  }
+  button.lastActive = state.active;
+  button.lastVideo = info.video;
+  button.lastEnabled = info.enabled;
+  button.lastTurbo = state.settings.turboMode;
+}
+function smartPhase(i) {
+  if (!i.enabled) return tr("Отключено");
+  if (!i.online) return tr("Нет подключения");
+  if (
+    i.reason === "stale" ||
+    (i.checkedAt && Date.now() - i.checkedAt > 600000 && !i.busy)
+  )
+    return tr("Данные устарели");
+  return tr(
+    {
+      Disabled: "Не проверено",
+      Idle: "Ожидание",
+      Diagnosing: "Проверяется",
+      Evaluating: "Оценка соединения",
+      Connected: "DNS и HTTPS отвечают",
+      Degraded: "Нестабильное соединение",
+      Recovering: "Проверка резерва",
+      Limited: "Ограниченная доступность",
+      Error: "Ошибка диагностики",
+    }[i.phase],
+  );
+}
+function smartReason(i) {
+  return tr(
+    {
+      dns: "Ошибка DNS",
+      proxy: "Ошибка прокси",
+      tls: "Ошибка TLS",
+      blocked: "Запрос заблокирован",
+      timeout: "Тайм-аут",
+      transport: "Обрыв соединения",
+      reverted: "Резерв не прошёл проверку. Возвращён прежний DNS.",
+      noBackup: "Резервный DNS не подтвердил стабильность.",
+      switched: "Проверенный резервный DNS применён во всех окнах.",
+      partial: "Проверьте ответы HTTPS в настройках.",
+    }[i.reason] || "",
+  );
+}
+function routeLabel(i) {
+  return tr(
+    {
+      direct: "Напрямую",
+      configured: "Сетевые настройки ОС",
+      mixed: "Зависит от сервиса",
+      unknown: "Не определено",
+    }[i.route],
+  );
+}
+function streamLabel(s) {
+  if (!s || s.documentStatus >= 400) return tr("Не проверено");
+  if (s.mediaError === 3) return tr("Ошибка декодирования");
+  if (s.mediaError === 4) return tr("Источник или кодек недоступен");
+  if (
+    s.loadMs &&
+    (s.mediaError === 2 ||
+      (s.mediaFailed > 0 && !s.mediaDelivered && !s.ready) ||
+      (!s.paused && s.waitingMs >= 10000 && !s.ready))
+  )
+    return tr("Страница доступна, видеопоток недоступен");
+  if (!s.player) return tr("Не проверено");
+  if (s.waitingMs > 0 && !s.paused && !s.stalling)
+    return tr("Плеер ожидает данные");
+  if (
+    s.stalling ||
+    s.mediaError ||
+    (s.frames > 100 && s.dropped / s.frames > 0.05)
+  )
+    return tr("Нестабильное соединение или декодирование");
+  if (
+    s.playing &&
+    s.activeMs >= 30000 &&
+    !s.stops &&
+    s.frames > 0 &&
+    s.dropped / s.frames <= 0.05 &&
+    s.ready >= 3 &&
+    s.ahead > 0 &&
+    !s.waiting
+  )
+    return tr("Стабильное воспроизведение");
+  if (s.playing && s.ready >= 2) return tr("Видеопоток доступен");
+  if (s.ready >= 2) return tr("Медиаданные получены");
+  return tr("Плеер загружен");
+}
+function smartPanel() {
+  const section = el("section", null, "smart-panel"),
+    card = el("div", null, "connect");
+  const title = el("h1", "HLS Connect");
+  const toggle = el("input");
+  toggle.type = "checkbox";
+  toggle.role = "switch";
+  toggle.ariaLabel = "Smart Auto";
+  toggle.id = "smart-auto";
+  toggle.onchange = () => send("setting", "smartAuto", toggle.checked);
+  const auto = el("label", null, "smart-switch");
+  const name = el("strong", "Smart Auto");
+  const phase = el("span");
+  phase.role = "status";
+  name.append(phase);
+  auto.append(name, toggle);
+  const list = el("dl"),
+    fields = {};
+  for (const [key, label] of Object.entries({
+    dns: "Защищённый DNS",
+    route: "Подключение",
+    youtube: "YouTube",
+    stream: "Видеопоток",
+    telegram: "Telegram Web",
+    time: "Проверка",
+  })) {
+    fields[key] = el("dd");
+    list.append(el("dt", tr(label)), fields[key]);
+  }
+  const note = el("small"),
+    actions = el("div", null, "smart-actions");
+  const check = button(
+    tr("Проверить сеть"),
+    () => {
+      send("connectCheck");
+      send("serviceSamples");
+    },
+    "connect-check",
+  );
+  actions.append(
+    check,
+    button(
+      tr("Настройки"),
+      () => drawer.select("smartDetails"),
+      "smart-details",
+    ),
+  );
+  let samples = [];
+  card.syncSamples = (rows) => {
+    samples = rows;
+    card.syncNetwork(state.connect);
+  };
+  card.syncNetwork = (i) => {
+    toggle.checked = i.auto && i.enabled;
+    toggle.disabled = !i.enabled;
+    phase.textContent = smartPhase(i);
+    check.disabled = i.busy || !i.enabled || i.checks?.running;
+    check.textContent = tr(
+      i.busy
+        ? "Проверяется"
+        : i.checkedAt
+          ? "Проверить снова"
+          : "Проверить сеть",
+    );
+    fields.dns.textContent = i.secureDns
+      ? i.dnsProvider +
+        " · " +
+        tr(
+          i.busy
+            ? "Проверяется"
+            : !i.checkedAt
+              ? "Не проверено"
+              : Object.values(i.results).every((r) => !r.dns.error)
+                ? "DNS отвечает"
+                : "Ошибка DNS",
+        )
+      : tr("Отключено");
+    fields.route.textContent = routeLabel(i);
+    fields.time.textContent = i.checkedAt
+      ? new Date(i.checkedAt).toLocaleTimeString()
+      : tr("Не проверено");
+    const sample = (id) =>
+      samples.find(
+        (s) => s.service === id && Date.now() - s.measuredAt < 15000,
+      );
+    for (const id of ["youtube", "telegram"]) {
+      const r = i.results[id]?.https,
+        s = sample(id);
+      fields[id].textContent = !i.enabled
+        ? tr("Отключено")
+        : !i.online
+          ? tr("Нет подключения")
+          : i.busy
+            ? tr("Проверяется")
+            : s?.waiting
+              ? tr("Нестабильное соединение")
+              : s?.documentStatus >= 400
+                ? tr("Ограниченная доступность")
+                : s?.loadMs
+                  ? tr("Страница доступна")
+                  : !r
+                    ? tr("Не проверено")
+                    : r.error || !r.status || r.status >= 300
+                      ? tr("Ограниченная доступность")
+                      : "HTTPS · " + r.status + " · " + r.ms + " " + tr("мс");
+    }
+    fields.stream.textContent =
+      i.enabled && i.video
+        ? streamLabel(sample("youtube"))
+        : tr("Не проверено");
+    note.textContent = !i.enabled
+      ? tr("Включите диагностику в настройках.")
+      : smartReason(i) ||
+        tr(
+          "Smart Auto проверяет DNS и HTTPS YouTube и Telegram Web без cookies.",
+        );
+  };
+  card.append(auto, list, note, actions);
+  section.append(title, card);
+  card.syncNetwork(state.connect);
+  return section;
 }

@@ -1,0 +1,355 @@
+#hls-tools {
+  width: 33px;
+  height: 31px;
+  flex: none;
+  padding: 6px;
+  color: var(--muted);
+}
+#hls-tools:hover,
+.sleep-badge,
+.tool-head > svg {
+  color: var(--blue);
+}
+.tab.sleeping > span {
+  opacity: 0.76;
+}
+.tab.sleeping .sleep-badge {
+  height: 14px;
+  width: 14px;
+  flex: none;
+}
+.guest-backdrop {
+  position: fixed;
+  z-index: 15;
+  pointer-events: none;
+}
+#feature {
+  width: min(398px, 94vw);
+  padding: 17px 19px;
+  max-height: calc(100vh - 32px);
+  font-size: 14px;
+  scrollbar-width: thin;
+}
+#feature[data-tool="vault"] {
+  width: min(450px, 94vw);
+}
+#feature .tool-head,
+#feature .tool-group,
+#feature .tool-setting,
+.vault-entry {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+#feature .tool-head {
+  margin-bottom: 16px;
+}
+#feature h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+}
+#feature svg,
+#deep svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#feature .tool-head > svg {
+  width: 22px;
+  height: 22px;
+}
+#feature input:not([type="checkbox"]),
+#feature select {
+  min-width: 0;
+  margin: 0;
+  padding: 9px 10px;
+  color: var(--ink);
+  border: var(--hairline);
+  border-radius: var(--small);
+  background: var(--field);
+  font: inherit;
+}
+#feature input[type="checkbox"] {
+  margin: 0;
+}
+#feature .tool-body,
+#feature form,
+.site-list,
+.shield-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+}
+#feature .tool-setting,
+#feature .vault-entry {
+  justify-content: space-between;
+}
+#feature .tool-group select,
+#feature .tool-group > input,
+#feature .tool-group > button:not(:has(svg)) {
+  flex: 1;
+}
+#feature .tool-group > button:has(svg),
+.tool-head button {
+  padding: 7px;
+}
+#feature .row {
+  padding: 5px 0;
+  min-height: 30px;
+}
+#feature .row + .row {
+  padding-top: 12px;
+}
+#feature button {
+  font-size: 13px;
+}
+#feature summary {
+  cursor: pointer;
+  color: var(--blue);
+  padding: 6px 0;
+}
+.tool-note,
+.tool-message,
+.translation-result,
+.shield-stats {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.tool-message:not(:empty) {
+  padding-top: 12px;
+  color: var(--blue);
+}
+.translation-result:empty,
+.host-tags:empty {
+  display: none;
+}
+.translation-result,
+.shield-stats,
+.vault-entry {
+  background: var(--hover);
+  padding: 11px;
+  border: var(--hairline);
+  border-radius: var(--small);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.translation-result {
+  user-select: text;
+  white-space: pre-wrap;
+  max-height: 230px;
+  overflow: auto;
+  font-size: 15px;
+}
+.host-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#feature .host-tags button {
+  gap: 5px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  background: var(--hover);
+}
+#feature .host-tags svg {
+  width: 13px;
+}
+.vault-entry {
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.vault-entry + .vault-entry {
+  margin-top: 6px;
+}
+.vault-results {
+  max-height: min(43vh, 376px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#feature .vault-entry .tool-group {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+:root[data-theme="pixel"]
+  #feature
+  :is(button, input, select, .vault-entry, .shield-stats, .translation-result) {
+  border-radius: 0;
+  clip-path: var(--stair);
+}
+:root[data-deep] body > *:not(#deep),
+:root[data-deep] body > *:not(#deep) * {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+:root #deep {
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  max-width: none;
+  overflow: hidden;
+  border: none;
+  border-radius: 0;
+  background: var(--base);
+  color: #f0f5ff;
+  box-shadow: none;
+  backdrop-filter: none;
+  clip-path: none;
+}
+#deep::backdrop {
+  background: var(--base);
+  backdrop-filter: none;
+}
+.sleep-scene,
+.sleep-scene img,
+.sleep-blur,
+.sleep-blur::after,
+.sleep-content {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.sleep-blur .sleep-scene {
+  filter: blur(13px);
+  transform: scale(1.06);
+}
+.sleep-blur::after {
+  content: "";
+  background: color-mix(in srgb, #030915 70%, transparent);
+}
+.sleep-content {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 22px;
+}
+#deep h2 {
+  font-size: clamp(22px, 2vw, 30px);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.sleep-content button {
+  pointer-events: auto;
+  min-width: 154px;
+  padding: 11px 25px;
+  box-shadow: var(--glow);
+  border-radius: var(--pill);
+  color: inherit;
+  background: color-mix(in srgb, var(--blue) 20%, #060c15);
+}
+.sleep-bed {
+  position: relative;
+  color: var(--blue);
+  filter: drop-shadow(var(--glow));
+}
+#deep .sleep-bed svg {
+  width: 84px;
+  height: 84px;
+  stroke-width: 1.45;
+}
+.sleep-bed b {
+  position: absolute;
+  top: 5px;
+  left: 55%;
+  font: 600 14px var(--font);
+}
+.sleep-bed b:nth-child(3) {
+  top: -12px;
+  left: 72%;
+  font-size: 18px;
+}
+.sleep-bed b:nth-child(4) {
+  top: -34px;
+  left: 92%;
+  font-size: 22px;
+}
+.sleep-window {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  app-region: drag;
+}
+.sleep-window button {
+  app-region: no-drag;
+  width: 40px;
+  height: 40px;
+  color: inherit;
+}
+.sleep-window button:last-child:hover {
+  background: #b52a40;
+}
+.sleep-logo,
+.sleep-drop,
+.sleep-wave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0;
+}
+.sleep-logo {
+  width: 93px;
+  filter: drop-shadow(var(--glow));
+}
+.sleep-drop {
+  width: 17px;
+  height: 17px;
+  background: var(--blue);
+  border-radius: 50% 0 50% 50%;
+  box-shadow: var(--glow);
+}
+.sleep-wave {
+  border: 2px solid var(--blue);
+  border-radius: 50%;
+  box-shadow:
+    var(--glow),
+    inset var(--glow);
+}
+[data-theme="night"] #deep {
+  color: white;
+}
+[data-theme="night"] .sleep-blur::after {
+  background: #000a;
+}
+[data-theme="night"] .sleep-logo {
+  filter: grayscale(1);
+}
+[data-theme="pixel"] #deep {
+  color: var(--ink);
+}
+[data-theme="pixel"] .sleep-blur::after {
+  background: #000b;
+}
+[data-theme="pixel"] .sleep-content button,
+[data-theme="pixel"] .sleep-drop {
+  border-radius: 0;
+  clip-path: var(--stair);
+}
+[data-theme="pixel"] .sleep-logo {
+  image-rendering: pixelated;
+}
+[data-theme="pixel"] .sleep-bed svg {
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  shape-rendering: crispEdges;
+}
+[data-turbo] .sleep-bed {
+  filter: none;
+}

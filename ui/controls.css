@@ -1,0 +1,357 @@
+/* Shared shell and isolated overlay controls. */
+:root {
+  --menu-width: 336px;
+  --menu-padding: 5px;
+  --menu-row: 31px;
+  --menu-stroke: color-mix(in srgb, var(--blue) 27%, var(--line));
+  --menu-glass: color-mix(in srgb, var(--panel) 96%, transparent);
+  --menu-shadow: var(--soft), 0 12px 34px #0004;
+  scrollbar-color: color-mix(in srgb, var(--muted) 44%, transparent) transparent;
+}
+:root.menu-surface,
+:root.menu-surface body {
+  background: transparent;
+  overflow: hidden;
+}
+:root.menu-surface body::after {
+  display: none;
+}
+:root #popup,
+select::picker(select) {
+  padding: var(--menu-padding);
+  background:
+    linear-gradient(135deg, var(--hover), transparent 65%), var(--menu-glass);
+  color: var(--ink);
+  border: 1px solid var(--menu-stroke);
+  border-radius: var(--radius);
+  box-shadow: var(--menu-shadow);
+  font: 13px/1.35 var(--font);
+  backdrop-filter: blur(16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+:root #popup {
+  width: min(var(--menu-width), calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+}
+:root #popup[data-compact] {
+  --menu-width: 244px;
+}
+:root.menu-surface #popup {
+  top: 0;
+  left: 0;
+  width: var(--menu-width);
+  max-width: none;
+  max-height: 100vh;
+  background-color: var(--panel);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+:root #popup button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 5px 9px;
+  width: 100%;
+  min-height: var(--menu-row);
+  font: inherit;
+  color: var(--ink);
+  border-radius: var(--small);
+  outline-offset: -2px;
+}
+:root #popup button span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: isolate;
+  text-align: left;
+}
+:root #popup button small {
+  margin: 0;
+  float: none;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#popup hr {
+  border: 0;
+  border-top: var(--hairline);
+  margin: 4px 7px;
+}
+#popup button :is(img, svg) {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  object-fit: contain;
+  color: var(--blue);
+}
+:root #popup button[aria-disabled="true"],
+:root #popup button:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.76;
+}
+:root #popup button:disabled span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root #popup button:is(:hover, :focus-visible):enabled,
+select option:is(:hover, :focus-visible):enabled {
+  background: var(--active);
+  color: var(--ink);
+  outline: 1px solid var(--menu-stroke);
+  outline-offset: -1px;
+}
+/* When the menu opens beneath a stationary pointer, show only one selection. */
+:root
+  #popup:not([data-keyboard]):has(button:hover:enabled)
+  button:focus-visible:not(:hover),
+:root #popup[data-keyboard] button:hover:not(:focus) {
+  background: transparent;
+  outline: none;
+}
+:root #popup button[aria-checked="true"] {
+  color: var(--blue);
+}
+:root[data-theme="pixel"] :is(#popup, #popup button),
+:root[data-theme="pixel"] select::picker(select) {
+  border-radius: 0;
+  clip-path: var(--stair);
+}
+:root[data-theme="pixel"] #popup {
+  border-color: var(--cyan);
+  background-color: var(--panel);
+}
+select,
+select::picker(select) {
+  appearance: base-select;
+}
+select::picker(select) {
+  min-width: 160px;
+  max-width: calc(100vw - 24px);
+  max-height: min(360px, 60vh);
+  font-size: 13px;
+}
+select option {
+  padding: 6px 9px;
+  border-radius: var(--small);
+  background: transparent;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+select option:checked {
+  color: var(--blue);
+  font-weight: 600;
+}
+select option::checkmark {
+  color: var(--cyan);
+}
+select::picker-icon {
+  color: var(--muted);
+}
+.engine #engine {
+  appearance: base-select;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.engine #engine::picker-icon {
+  display: none;
+}
+:root[data-theme="pixel"] select option {
+  border-radius: 0;
+}
+.row input[type="checkbox"],
+.smart-switch input[type="checkbox"] {
+  appearance: none;
+  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  background: var(--field);
+  border: 1px solid var(--menu-stroke);
+  border-radius: var(--pill);
+  margin: 0;
+}
+.row input[type="checkbox"]::before,
+.smart-switch input[type="checkbox"]::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: var(--muted);
+  border-radius: inherit;
+}
+.row input[type="checkbox"]:checked,
+.smart-switch input[type="checkbox"]:checked {
+  background: var(--blue);
+}
+.row input[type="checkbox"]:checked::before,
+.smart-switch input[type="checkbox"]:checked::before {
+  translate: 14px;
+  background: var(--panel);
+}
+:root[data-theme="pixel"] input[type="checkbox"] {
+  border-radius: 0;
+}
+input[type="checkbox"]:disabled {
+  opacity: var(--dim);
+  cursor: default;
+}
+input[type="range"] {
+  accent-color: var(--blue);
+}
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+dialog:not(#welcome) {
+  max-width: calc(100vw - 26px);
+  max-height: calc(100vh - 26px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+dialog:not(#welcome) h2 {
+  font-size: 17px;
+  line-height: 1.42;
+  white-space: pre-line;
+}
+dialog .tools {
+  flex-wrap: wrap;
+}
+#hls-tip {
+  overflow-wrap: anywhere;
+  max-height: calc(100vh - 10px);
+}
+output {
+  max-width: min(540px, 75vw);
+  max-height: var(--toolbar);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 26;
+}
+#drawer .drawer-content h1 {
+  font-size: 18px;
+  margin: 0 0 12px;
+}
+#drawer .row {
+  overflow-wrap: anywhere;
+}
+#drawer .row > span {
+  min-width: 0;
+}
+#drawer .row > select {
+  max-width: 100%;
+}
+@media (max-height: 570px) {
+  #drawer[data-open="smart"] .smart-panel {
+    padding: 12px 16px;
+  }
+  #drawer .smart-panel h1 {
+    font-size: 17px;
+    margin-bottom: 7px;
+  }
+  .smart-panel .smart-switch {
+    padding: 7px 12px;
+  }
+  .smart-panel dl {
+    margin: 6px 0;
+  }
+  .smart-panel :is(dt, dd) {
+    padding: 4px 0;
+  }
+  .smart-panel .connect > small {
+    min-height: 0;
+    padding-bottom: 6px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-turbo]) .row input[type="checkbox"]::before {
+    transition: translate var(--quick);
+  }
+  :root:not([data-turbo]) output:not([hidden]) {
+    animation: notice-in var(--quick) ease-out;
+  }
+}
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+:root[data-turbo] :is(#popup, .smart-switch) {
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+:root[data-turbo] #rail .chosen svg,
+:root[data-turbo] #night svg {
+  filter: none !important;
+}
+:root[data-turbo] select::picker(select) {
+  box-shadow: none;
+  backdrop-filter: none;
+  transition: none !important;
+  animation: none !important;
+}
+:root .page-error {
+  margin: clamp(26px, 13vh, 155px) auto;
+  padding: 24px;
+  max-width: min(450px, calc(100% - 46px));
+  border: var(--hairline);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--soft);
+  overflow-wrap: anywhere;
+}
+.page-error > svg {
+  color: var(--blue);
+  width: 28px;
+  height: 28px;
+  margin-bottom: 12px;
+}
+.page-error p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0 0 16px;
+  user-select: text;
+}
+:root[data-theme="pixel"] .page-error {
+  clip-path: var(--stair);
+  border-color: var(--cyan);
+}
+.name-options {
+  display: block;
+  position: relative;
+}
+dialog .name-options input {
+  padding-inline-end: 40px;
+}
+dialog .name-options button {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  translate: 0 -50%;
+  padding: 4px;
+  width: 30px;
+  height: 28px;
+}
+.smart-switch input,
+.row input[type="checkbox"] {
+  flex: none;
+}
+.smart-switch input:enabled,
+.row input[type="checkbox"]:enabled {
+  cursor: pointer;
+}

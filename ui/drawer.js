@@ -40,7 +40,7 @@ function createDrawer(send) {
     }
   }
   function paint() {
-    if (p === 1 && state?.pixel) {
+    if (p === 1 && (state?.pixel || key.startsWith("smart"))) {
       host.style.clipPath = "";
       host.style.setProperty("--appear", 1);
       return;
@@ -133,7 +133,10 @@ function createDrawer(send) {
     frame = 0;
     const target = key ? 1 : 0;
     const delta =
-      effects.instant || state.pixel || pixelSwitch.flight
+      effects.instant ||
+      state.pixel ||
+      pixelSwitch.flight ||
+      host.classList.contains("smart-host")
         ? 1
         : Math.max(0, now - last) / 470;
     last = now;
@@ -156,13 +159,19 @@ function createDrawer(send) {
     const changed = data.key !== key;
     const oldKey = key;
     key = requested = data.key;
+    $("#smart-connect").ariaExpanded = String(key.startsWith("smart"));
+    if (changed) monitorConnect(key);
     editLayout(key === "studio");
     if (key) {
       host.hidden = false;
       host.dataset.open = key;
+      host.classList.toggle("smart-host", key.startsWith("smart"));
       host.classList.toggle(
         "studio",
-        key === "studio" || key === "themes" || key === "connect",
+        key === "studio" ||
+          key === "themes" ||
+          key === "connect" ||
+          key.startsWith("smart"),
       );
       bounds();
       updateOrigin();
@@ -172,17 +181,19 @@ function createDrawer(send) {
       const section =
         key === "settings"
           ? settings(data.items, changed ? null : body)
-          : key === "connect"
-            ? connectPanel()
-            : key === "themes"
-              ? themeControls()
-              : key === "studio"
-                ? studioControls()
-                : key === "extensions"
-                  ? extensions()
-                  : key === "overview"
-                    ? overview()
-                    : library(key, data.items, changed ? null : body);
+          : key === "smart"
+            ? smartPanel()
+            : key === "smartDetails" || key === "connect"
+              ? connectPanel()
+              : key === "themes"
+                ? themeControls()
+                : key === "studio"
+                  ? studioControls()
+                  : key === "extensions"
+                    ? extensions()
+                    : key === "overview"
+                      ? overview()
+                      : library(key, data.items, changed ? null : body);
       body.replaceChildren(section);
       if (!changed && filter && section.querySelector(".filter")) {
         const input = section.querySelector(".filter");
@@ -193,7 +204,12 @@ function createDrawer(send) {
       }
       body.scrollTop = changed ? 0 : scroll;
       if (changed) {
-        if (p > 0.6)
+        if (key.startsWith("smart"))
+          effects.play(section, [
+            { opacity: 0, translate: "0 -6px" },
+            { opacity: 1, translate: "0 0" },
+          ]);
+        else if (p > 0.6)
           effects.play(section, [
             { opacity: 0, translate: "-8px 0" },
             { opacity: 1, translate: "0 0" },
@@ -205,8 +221,9 @@ function createDrawer(send) {
     } else {
       delete host.dataset.open;
       if (host.contains(document.activeElement)) {
-        const target =
-          oldKey === "studio"
+        const target = oldKey.startsWith("smart")
+          ? $("#smart-connect")
+          : oldKey === "studio"
             ? $("#studio")
             : controls.find((b) => b.ariaExpanded === "true");
         target?.focus({ preventScroll: true });
@@ -288,8 +305,8 @@ function createDrawer(send) {
     },
     render,
     select,
-    sync(s) {
-      if (key === "overview") body.replaceChildren(overview());
+    sync(s, tabsChanged) {
+      if (key === "overview" && tabsChanged) body.replaceChildren(overview());
       if (key === "settings") syncNightSettings(s.settings, body);
     },
   };

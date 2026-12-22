@@ -1,3 +1,10 @@
+import { createHash } from "node:crypto";
+import { DeepSleepController, type Phase } from "./sleep";
+import { Vault, loginOrigin, generatedPassword, fillLogin } from "./vault";
+import { translator, language, detect } from "./translate";
+import { existsSync } from "node:fs";
+import { loadShield, connection } from "./shield";
+import { MenuHost, type MenuItem } from "./menu";
 import { providerGroups } from "./resolvers";
 import { resolverOptions, serviceFor } from "./connect";
 import { IslandView } from "./island-view";
@@ -47,6 +54,51 @@ let updater: Updates | undefined;
 let softwareGraphics = false;
 const windows = new Set<Browser>();
 let regular: Context;
+let vault: Vault;
+let vaultPath: string;
+function expireClipboard(expected: string) {
+  return setTimeout(() => {
+    void clipboard
+      .readText()
+      .then((value) => {
+        if (createHash("sha256").update(value).digest("hex") === expected)
+          return clipboard.clear();
+      })
+      .catch(() => {});
+  }, 30000);
+}
+let clipboardTimer: NodeJS.Timeout | undefined;
+let sweepTimer: NodeJS.Timeout | undefined;
+const deep = new DeepSleepController(
+  () => [...windows],
+  (value) => {
+    if (value) {
+      snapshot();
+      vault.lock();
+      clearInterval(sweepTimer);
+    } else {
+      startSweep();
+      if (pendingLinks.length) setImmediate(() => openExternalLink());
+    }
+    for (const ctx of contexts()) {
+      const { network } = ctx;
+      network.smart.paused = value;
+      if (value) {
+        network.smart.cancel();
+        network.checks.stop(true);
+        network.recovery.cancel();
+      } else network.configure();
+    }
+  },
+);
+function startSweep() {
+  clearInterval(sweepTimer);
+  sweepTimer = setInterval(() => {
+    if (!deep.active)
+      for (const b of windows) for (const tabs of b.spaces()) void tabs.sweep();
+  }, 30000);
+  sweepTimer.unref();
+}
 let exiting = false;
 let wizard: Browser | undefined;
 const pendingLinks: string[] = [];
@@ -58,6 +110,7 @@ export function openExternalLink(url?: string) {
   if (!browser) return;
   if (browser.win.isMinimized()) browser.win.restore();
   browser.win.focus();
+  if (deep.active) return;
   if (!wizard)
     for (const link of pendingLinks.splice(0)) browser.tabs.add(link);
 }
@@ -66,6 +119,9 @@ function privateContext(source: Profile) {
   profile.welcomeStep = null;
   profile.settings = {
     ...source.settings,
+    smartAuto: false,
+    videoDiagnostics: false,
+    dnsBackup: "",
     saveHistory: false,
     restore: false,
     turbo: false,
@@ -112,7 +168,7 @@ export async function launch() {
   profile.settings.language = systemLanguage(
     app.getPreferredSystemLanguages()[0] || app.getLocale(),
   );
-  await profile.load();
+  await Promise.all([profile.load(), loadShield()]);
   // Must precede updates, extension startup and session restore. No fallback
   // to the default "automatic" policy if a strict configuration is rejected.
   app.configureHostResolver(resolverOptions(profile.settings));
@@ -124,7 +180,27 @@ export async function launch() {
     await updater.clean();
     updater.schedule(profile.settings.checkUpdates);
   }
+  vaultPath = path.join(app.getPath("userData"), "vault.bin");
+  vault = new Vault(vaultPath, (id) => {
+    for (const b of windows)
+      if (!b.win.isDestroyed() && b.win.id === id) b.send("vaultLocked");
+  });
+  startSweep();
+  powerMonitor.on("lock-screen", () => vault.lock());
+  powerMonitor.on("suspend", () => vault.lock());
   regular = new Context(profile);
+  regular.network.smart.apply = (dnsProvider) => {
+    app.configureHostResolver(
+      resolverOptions({ ...profile.settings, secureDns: true, dnsProvider }),
+    );
+    for (const ctx of contexts()) {
+      void ctx.session.clearHostResolverCache().catch(() => {});
+      if (ctx !== regular)
+        queueMicrotask(() => {
+          if (!exiting) ctx.network.signal("dns");
+        });
+    }
+  };
   addons = new ExtensionManager(regular.session, profile);
   await addons.restore();
   softwareGraphics = !!app
@@ -154,12 +230,13 @@ export async function launch() {
     if (exiting) return;
     e.preventDefault();
     snapshot();
+    vault.lock();
+    clearInterval(sweepTimer);
     night.stop();
     updater?.stop();
     clearTimeout(networkTimer);
     for (const ctx of contexts()) {
-      ctx.network.checks.stop(true);
-      ctx.network.recovery.cancel();
+      ctx.network.dispose();
     }
     exiting = true;
     void profile.flush().then(
@@ -195,6 +272,43 @@ export class Browser {
       navigateOnDragDrop: false,
     },
   });
+  private shellMenu = false;
+  private shellDialog = false;
+  private menus = new MenuHost(
+    this.win,
+    () => {
+      const { settings: s } = this.ctx.profile;
+      return {
+        owner: this.tabs.active.id,
+        source:
+          this.tabs.active.error || this.tabs.covered
+            ? undefined
+            : this.tabs.current,
+        appearance: {
+          theme: this.inPixel
+            ? "pixel"
+            : regular.profile.settings.nightModeEnabled
+              ? "night"
+              : s.theme,
+          turbo: s.turboMode,
+          language: s.language,
+          accent: s.accent,
+          font: s.font,
+        },
+      };
+    },
+    (input) => {
+      const cmd = shortcut(input, this.tabs.finding);
+      if (!cmd || cmd === "escape") return false;
+      this.menus.hide(true);
+      if (typeof cmd === "number")
+        this.tabs.select(
+          this.tabs.items[cmd === 9 ? this.tabs.items.length - 1 : cmd - 1],
+        );
+      else this.run(cmd);
+      return true;
+    },
+  );
   private fullscreen = new Fullscreen(this.win, (origin) =>
     this.send("fullscreen", origin),
   );
@@ -239,6 +353,256 @@ export class Browser {
         : (v, y, h) => this.rail.sync(v, ctx.profile.settings, y, h),
     );
     return space;
+  }
+  spaces() {
+    return this.pixel ? [this.standard, this.pixel] : [this.standard];
+  }
+  private tool?: { name: string; tab: number; url?: string; selection: string };
+  private closeOnWake = false;
+  private shellShot?: string;
+  private shot?: {
+    image: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  private closeTool() {
+    if (!this.tool) return;
+    if (this.tool.name === "vault") vault.lock(this.win.id);
+    this.tool = undefined;
+    this.send("toolDismiss");
+    this.tabs.covered = false;
+    this.tabs.layout();
+  }
+  private async capture() {
+    const view = this.tabs.active.view;
+    if (!view || this.tabs.active.error || !view.getVisible()) return;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const frame = await Promise.race([
+        view.webContents.capturePage(),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), 600);
+        }),
+      ]);
+      if (!frame || frame.isEmpty() || view !== this.tabs.active.view) return;
+      const [w, h] = this.win.getContentSize(),
+        b = view.getBounds();
+      const image = frame.resize({
+        width: Math.min(frame.getSize().width, 1200),
+        quality: "good",
+      });
+      return {
+        image: "data:image/jpeg;base64," + image.toJPEG(78).toString("base64"),
+        x: b.x / w,
+        y: b.y / h,
+        width: b.width / w,
+        height: b.height / h,
+      };
+    } catch {
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  private async openTool(name: string, selection = "") {
+    if (
+      !["sleep", "vault", "translate", "shield"].includes(name) ||
+      typeof selection !== "string" ||
+      this.pendingDialog ||
+      this.editing ||
+      deep.active
+    )
+      return;
+    const { active: t, current: w } = this.tabs;
+    if (name === "translate" && (!w || t.error || !web(w.getURL()))) return;
+    this.menus.hide();
+    this.dismissSuggestions();
+    const tool = (this.tool = {
+      name,
+      tab: t.id,
+      url: w?.getURL(),
+      selection: selection.slice(0, 12000),
+    });
+    const shot = await this.capture();
+    if (this.tool !== tool || deep.active || this.win.isDestroyed()) return;
+    this.tabs.covered = true;
+    this.tabs.layout();
+    this.win.webContents.focus();
+    this.send("toolOpen", {
+      name,
+      shot,
+      created: existsSync(vaultPath),
+      origin: loginOrigin(tool.url ?? ""),
+      site: !t.error && w ? connection(w.getURL()) : undefined,
+      counts: this.ctx.shield.counts,
+      translated: t.translation?.translated,
+      selected: !!tool.selection,
+    });
+    if (name === "translate" && w) {
+      const from = tool.selection
+        ? language(tool.selection)
+        : await detect(w).catch(() => "");
+      if (this.tool === tool) this.send("detected", from);
+    }
+  }
+  private async vaultAction(action: string, value: any) {
+    const tool = this.tool,
+      id = this.win.id;
+    const privateMode = this.ctx.incognito;
+    try {
+      if (action === "lock") return vault.lock(id);
+      if (action === "unlock" || action === "create") {
+        if (privateMode && action === "create") return;
+        await vault.unlock(id, value, action === "create");
+      } else if (action === "save" || action === "delete") {
+        if (privateMode) throw Error("private");
+        await vault.update(id, value, action === "delete");
+      } else if (action === "generate" && vault.open(id) && !privateMode)
+        return this.send("generated", generatedPassword());
+      else if (action === "fill" || action === "copy") {
+        const entry = vault.entry(id, value);
+        if (action === "copy" && !privateMode) {
+          await clipboard.writeText(entry.secret);
+          clearTimeout(clipboardTimer);
+          clipboardTimer = expireClipboard(
+            createHash("sha256").update(entry.secret).digest("hex"),
+          );
+          clipboardTimer.unref();
+          return this.send("vaultMessage", "Пароль скопирован на 30 секунд");
+        }
+        const page = this.tabs.current;
+        if (
+          action !== "fill" ||
+          !page ||
+          page.getURL() !== tool?.url ||
+          !(await fillLogin(page, entry))
+        )
+          throw Error("form");
+        if (this.tool === tool) this.closeTool();
+        return;
+      } else return;
+      if (this.tool !== tool || !vault.open(id)) return;
+      const entries = vault
+        .list(id)
+        .filter(
+          (e) => !privateMode || e.origin === loginOrigin(tool?.url ?? ""),
+        );
+      this.send("vaultList", entries);
+    } catch {
+      if (this.tool === tool)
+        this.send(
+          "vaultMessage",
+          action === "fill"
+            ? "Нет подходящей формы входа с тем же источником"
+            : action === "unlock"
+              ? "Неверный мастер-пароль или повреждённое хранилище"
+              : "Проверьте данные и доступ к хранилищу",
+        );
+    }
+  }
+  private async translateAction(action: string, options: any) {
+    const tool = this.tool,
+      tab = this.tabs.active,
+      translation = tab.translation;
+    if (!tool || !translation || tool.url !== this.tabs.current?.getURL())
+      return;
+    try {
+      if (action === "restore") {
+        await translation.restore();
+        if (this.tool === tool) this.closeTool();
+        return;
+      }
+      const { from, to } = options;
+      if (
+        !["ru", "en"].includes(from) ||
+        !["ru", "en"].includes(to) ||
+        from === to
+      )
+        throw Error("pair");
+      change(this.ctx.profile.settings, "translationTarget", to);
+      this.ctx.update();
+      if (tool.selection) {
+        const [text] = await translator.translate([tool.selection], from, to);
+        if (this.tool === tool) this.send("translationText", text);
+      } else {
+        await translation.begin(from, to);
+        if (this.tool === tool) {
+          this.closeTool();
+          this.send("notice", "HLS Translate · Перевод страницы…");
+        }
+      }
+    } catch {
+      if (this.tool === tool) this.send("translationStatus", "error");
+    }
+  }
+  blocked() {
+    return (
+      wizard === this ||
+      !!this.pendingDialog ||
+      !!this.editing ||
+      !!this.tool ||
+      this.shellDialog ||
+      this.tabs.covered
+    );
+  }
+  async protected() {
+    for (const tabs of this.spaces()) {
+      if (tabs.ctx.downloads.summary.count) return true;
+      for (const t of tabs.items)
+        if (t.sleep && (await t.sleep.protected())) return true;
+    }
+    return false;
+  }
+  instant() {
+    return this.ctx.profile.settings.turboMode || this.win.isMinimized();
+  }
+  async prepare() {
+    this.fullscreen.stop();
+    this.dismissSuggestions();
+    this.menus.hide();
+    let timer: NodeJS.Timeout | undefined;
+    const [view, shell] = await Promise.all([
+      this.capture(),
+      Promise.race([
+        this.win.capturePage().catch(() => undefined),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), 800);
+        }),
+      ]),
+    ]).finally(() => clearTimeout(timer));
+    this.shot = view;
+    if (shell && !shell.isEmpty())
+      this.shellShot =
+        "data:image/jpeg;base64," +
+        shell
+          .resize({ width: Math.min(1600, shell.getSize().width) })
+          .toJPEG(83)
+          .toString("base64");
+    if (this.win.isDestroyed()) return;
+    this.win.webContents.focus();
+    await Promise.all(this.spaces().map((tabs) => tabs.prepare()));
+  }
+  sleepPhase(phase: Phase) {
+    this.send("deepPhase", { phase, shot: this.shot, shell: this.shellShot });
+    this.shellShot = undefined;
+    this.shot = undefined;
+    if (phase === "Sleeping" && this.closeOnWake)
+      setImmediate(() => deep.wake());
+    if (phase === "Awake") {
+      this.render();
+      this.tabs.current?.focus();
+      if (this.closeOnWake) {
+        this.closeOnWake = false;
+        setImmediate(() => {
+          if (!this.win.isDestroyed()) this.win.close();
+        });
+      }
+    }
+  }
+  async resume() {
+    await Promise.all(this.spaces().map((tabs) => tabs.resume()));
   }
   private get inPixel() {
     return this.tabs === this.pixel;
@@ -307,6 +671,7 @@ export class Browser {
   }
   private editing?: { original?: Link; batch?: Link[] };
   private editBookmark(original?: Link, batch?: Link[]) {
+    this.menus.hide();
     this.dismissSuggestions();
     this.editing = { original, batch };
     this.tabs.covered = true;
@@ -333,22 +698,20 @@ export class Browser {
       ["Копировать ссылку", "copyUrl"],
       ["Изменить закладку", "editBookmark"],
     ];
-    Menu.buildFromTemplate(
+    this.menus.open(
       commands.map(([label, action]) => ({
         label: this.tr(label),
         click: () => this.run(action, link.url),
       })),
-    ).popup({ window: this.win });
+    );
   }
   private folderMenu(folder: string) {
     const links = this.ctx.profile.bookmarks.filter((l) => l.folder === folder);
     if (!links.length) return;
-    const items: Electron.MenuItemConstructorOptions[] = links
-      .slice(0, 100)
-      .map((link) => ({
-        label: link.title.slice(0, 90).replaceAll("&", "&&"),
-        click: () => this.run("go", link.url),
-      }));
+    const items: MenuItem[] = links.slice(0, 100).map((link) => ({
+      label: link.title.slice(0, 90),
+      click: () => this.run("go", link.url),
+    }));
     items.push(
       { type: "separator" },
       {
@@ -358,12 +721,13 @@ export class Browser {
       },
       { label: this.tr("Все закладки"), click: () => this.run("bookmarks") },
     );
-    Menu.buildFromTemplate(items).popup({ window: this.win });
+    this.menus.open(items);
   }
   private confirmedClose = false;
   private pendingDialog?: (accepted: boolean) => void;
   private ask(message: string, confirm = "Удалить") {
     if (this.pendingDialog || this.editing) return Promise.resolve(false);
+    this.menus.hide();
     this.fullscreen.stop();
     this.dismissSuggestions();
     this.tabs.covered = true;
@@ -433,16 +797,50 @@ export class Browser {
     w.setWindowOpenHandler(() => ({ action: "deny" }));
     w.on("will-navigate", (e) => e.preventDefault());
     w.on("context-menu", (_, p) => {
-      if (p.isEditable)
-        Menu.buildFromTemplate([
-          { role: "cut" },
-          { role: "copy" },
-          { role: "paste" },
-          { role: "selectAll" },
-        ]).popup({ window: win });
+      if (!p.isEditable) return;
+      this.menus.open(
+        [
+          {
+            label: this.tr("Отменить ввод"),
+            enabled: p.editFlags.canUndo,
+            click: () => w.undo(),
+          },
+          {
+            label: this.tr("Повторить ввод"),
+            enabled: p.editFlags.canRedo,
+            click: () => w.redo(),
+          },
+          { type: "separator" },
+          {
+            label: this.tr("Вырезать"),
+            enabled: p.editFlags.canCut,
+            click: () => w.cut(),
+          },
+          {
+            label: this.tr("Копировать"),
+            enabled: p.editFlags.canCopy,
+            click: () => w.copy(),
+          },
+          {
+            label: this.tr("Вставить"),
+            enabled: p.editFlags.canPaste,
+            click: () => w.paste(),
+          },
+          {
+            label: this.tr("Выделить всё"),
+            enabled: p.editFlags.canSelectAll,
+            click: () => w.selectAll(),
+          },
+        ],
+        { x: p.x, y: p.y },
+        w,
+      );
     });
     w.on("did-finish-load", () => this.send("icons", this.ctx.profile.icons));
     w.on("render-process-gone", () => {
+      this.closeTool();
+      vault.lock(this.win.id);
+      this.shellMenu = this.shellDialog = false;
       this.addressList.dispose();
       this.pendingDialog?.(false);
       this.editing = undefined;
@@ -452,11 +850,23 @@ export class Browser {
       this.dismissSuggestions();
       this.tabs.layout();
     });
+    win.on("restore", () => this.tabs.active?.translation?.poll());
+    win.on("minimize", () => {
+      this.tabs.active?.translation?.pause();
+      vault.lock(win.id);
+    });
     win.on("blur", () => this.dismissSuggestions());
     win.on("closed", () => this.addressList.dispose());
     win.on("maximize", () => this.render());
     win.on("unmaximize", () => this.render());
     win.on("close", (event) => {
+      if (deep.active && !exiting) {
+        event.preventDefault();
+        this.closeOnWake = true;
+        deep.wake();
+        return;
+      }
+      this.closeTool();
       const hasTransfers =
         ((ctx.incognito ||
           ![...windows].some((b) => b !== this && b.base === ctx)) &&
@@ -501,7 +911,11 @@ export class Browser {
     else this.tabs.activate();
   }
   send(topic: string, data: unknown = null) {
-    if (!this.win.isDestroyed())
+    if (
+      !this.win.isDestroyed() &&
+      !this.win.webContents.isDestroyed() &&
+      !this.win.webContents.isCrashed()
+    )
       this.win.webContents.send(
         "ui",
         topic,
@@ -512,6 +926,13 @@ export class Browser {
     if (!this.tabs.active || this.win.isDestroyed()) return;
     const { profile: p, incognito } = this.ctx,
       t = this.tabs.active;
+    if (
+      this.tool &&
+      (this.tool.tab !== this.tabs.active.id ||
+        this.tool.url !== this.tabs.current?.getURL())
+    )
+      this.closeTool();
+    this.menus.sync();
     this.fullscreen.check(this.tabs);
     this.send("state", {
       ...this.tabs.state(),
@@ -541,7 +962,9 @@ export class Browser {
     const show = !this.ctx.incognito && this.connectVisible();
     return {
       secureDns,
-      dnsProvider,
+      dnsProvider: regular.network.smart.trial ?? dnsProvider,
+      dnsBackup: this.ctx.incognito ? "" : regular.profile.settings.dnsBackup,
+      trial: !!regular.network.smart.trial,
       ...this.ctx.network.state(),
       groups: show ? providerGroups : undefined,
       checks: show ? this.ctx.network.checks.state() : undefined,
@@ -550,6 +973,8 @@ export class Browser {
   private connectVisible() {
     const t = this.tabs.active;
     return (
+      this.panel === "smart" ||
+      this.panel === "smartDetails" ||
       this.panel === "connect" ||
       this.panel === "settings" ||
       (t && !t.url && t.page === "settings")
@@ -564,7 +989,9 @@ export class Browser {
       .reverse()
       .sort(
         (a, b) =>
-          Number(b.id === active.opener) - Number(a.id === active.opener),
+          2 * (Number(b === active) - Number(a === active)) +
+          Number(b.id === active.opener) -
+          Number(a.id === active.opener),
       )
       .flatMap((t) => {
         const service = serviceFor(t.url);
@@ -573,10 +1000,21 @@ export class Browser {
         return [t.view.webContents];
       });
     const samples = await Promise.all(
-      pages.map((w) => space.ctx.network.metrics.read(w)),
+      pages.map(async (w) => {
+        const item = await space.ctx.network.metrics.read(w);
+        if (!item || w.isDestroyed()) return;
+        const pid = w.getOSProcessId();
+        const cpu =
+          item.service === "youtube" && item.player
+            ? app.getAppMetrics().find((m) => m.pid === pid)?.cpu
+                .percentCPUUsage
+            : undefined;
+        return { ...item, cpu };
+      }),
     );
     if (
       this.tabs === space &&
+      this.connectVisible() &&
       active === space.active &&
       !this.win.isDestroyed()
     )
@@ -598,9 +1036,10 @@ export class Browser {
   }
   refresh = (page?: string, origin?: string) => {
     if (this.win.isDestroyed() || this.win.webContents.isDestroyed()) return;
+    if (page === "blockedDownload")
+      return this.send("notice", "HLS Shield · Опасная загрузка заблокирована");
     if (page === "connect") {
-      if (this.connectVisible())
-        this.send("connectionState", this.connectionState());
+      this.send("connectionState", this.connectionState());
       return;
     }
     if (page === "icon" && origin) {
@@ -715,21 +1154,49 @@ export class Browser {
         w.focus();
         return true;
       });
-      w.on("focus", () => this.dismissSuggestions());
+      w.on("focus", () => {
+        if (this.tabs.current !== w) return;
+        if (!this.choices) this.send("dismissSuggestions");
+        this.dismissSuggestions();
+      });
       w.on("zoom-changed", (_, direction) => {
         if (this.tabs.current === w) this.run(direction);
       });
       w.on("context-menu", (_, params) => {
-        if (this.tabs.current === w)
-          pageMenu(this.win, w, params, this.ctx.profile, (action, value) => {
+        if (this.tabs.current !== w || this.tabs.covered) return;
+        const bounds = this.tabs.active.view?.getBounds();
+        if (!bounds) return;
+        this.menus.open(
+          pageMenu(w, params, this.ctx.profile, (action, value) => {
             if (this.tabs.current === w) this.run(action, value);
-          });
+          }),
+          { x: bounds.x + (params.x || 0), y: bounds.y + (params.y || 0) },
+        );
       });
     }
+    w.on("before-mouse-event", (_, input) => {
+      if (input.type !== "mouseDown") return;
+      if (this.menus.external) this.menus.hide();
+      if (w === this.tabs.current && this.panel === "smart")
+        this.run("panel", "");
+    });
     w.on("before-input-event", (e, i) => {
+      if (deep.active || this.tool) return;
       if (i.type !== "keyDown" || this.pendingDialog || this.editing) return;
       const cmd = shortcut(i, this.tabs.finding);
       if (!cmd) return;
+      if (
+        w === this.win.webContents &&
+        (this.shellDialog || (cmd === "escape" && this.shellMenu))
+      )
+        return;
+      if (this.menus.active) {
+        this.menus.hide(true);
+        if (cmd === "escape") {
+          e.preventDefault();
+          return;
+        }
+      }
       if (cmd === "escape" && this.choices && w === this.win.webContents)
         return;
       if (
@@ -789,10 +1256,7 @@ export class Browser {
       ["connectSettings", "HLS Connect", ""],
       ["settings", "Настройки", "Ctrl+,"],
     ];
-    if (
-      !this.tabs.current &&
-      (this.inPixel || regular.profile.settings.nightModeEnabled)
-    ) {
+    if (!this.tabs.current) {
       this.send(
         "nightMenu",
         items.map(([action, label, shortcut]) => [
@@ -803,15 +1267,13 @@ export class Browser {
       );
       return;
     }
-    const list: Electron.MenuItemConstructorOptions[] = items.map(
-      ([action, label, accelerator]) => ({
-        label: this.tr(label),
-        accelerator: accelerator || undefined,
-        enabled: action !== "find" || !this.tabs.active.error,
-        click: () => this.run(action),
-      }),
-    );
-    if (this.tabs.current)
+    const list: MenuItem[] = items.map(([action, label, accelerator]) => ({
+      label: this.tr(label),
+      accelerator: accelerator || undefined,
+      enabled: action !== "find" || !this.tabs.active.error,
+      click: () => this.run(action),
+    }));
+    if (this.tabs.current && !this.tabs.active.error)
       list.splice(
         list.findIndex((i) => i.accelerator === "Ctrl+F"),
         0,
@@ -824,29 +1286,27 @@ export class Browser {
         },
         this.siteMenu(),
       );
-    Menu.buildFromTemplate(list).popup({ window: this.win });
+    this.menus.open(list);
   }
-  private siteItems(origin: string): Electron.MenuItemConstructorOptions[] {
+  private siteItems(origin: string): MenuItem[] {
     const p = this.ctx.profile;
     const secure = origin.startsWith("https:");
-    const options: Electron.MenuItemConstructorOptions[] = permissions.map(
-      (key, i) => ({
-        type: "checkbox",
-        enabled: secure,
-        label: this.tr(["Уведомления", "Камера и микрофон", "Геолокация"][i]),
-        checked: secure && !!p.grants[origin]?.includes(key),
-        click: (item) => {
-          if (!secure) return;
-          const list = new Set(p.grants[origin]);
-          if (item.checked) list.add(key);
-          else list.delete(key);
-          if (list.size) p.grants[origin] = [...list];
-          else delete p.grants[origin];
-          this.ctx.update("settings");
-          this.send("notice", "Обновите страницу для применения разрешений");
-        },
-      }),
-    );
+    const options: MenuItem[] = permissions.map((key, i) => ({
+      type: "checkbox",
+      enabled: secure,
+      label: this.tr(["Уведомления", "Камера и микрофон", "Геолокация"][i]),
+      checked: secure && !!p.grants[origin]?.includes(key),
+      click: () => {
+        if (!secure) return;
+        const list = new Set(p.grants[origin]);
+        if (!list.has(key)) list.add(key);
+        else list.delete(key);
+        if (list.size) p.grants[origin] = [...list];
+        else delete p.grants[origin];
+        this.ctx.update("settings");
+        this.send("notice", "Обновите страницу для применения разрешений");
+      },
+    }));
     return [
       { label: origin, enabled: false },
       {
@@ -871,7 +1331,7 @@ export class Browser {
       },
     ];
   }
-  siteMenu(): Electron.MenuItemConstructorOptions {
+  siteMenu(): MenuItem {
     const url = web(this.tabs.current?.getURL() || "");
     const enabled =
       !!url && url === this.tabs.active.url && !this.tabs.active.error;
@@ -892,6 +1352,43 @@ export class Browser {
       { profile: p } = ctx,
       t = x.active,
       w = x.current;
+    if (deep.active) {
+      if (action === "sleepAck") deep.ack(this, a);
+      if (action === "wake") deep.wake();
+      if (action === "ready") {
+        this.refresh();
+        this.sleepPhase(deep.phase);
+      }
+      if (!["min", "max", "quit"].includes(action)) return;
+    }
+    if (action === "shellDialog") {
+      this.shellDialog = a === true;
+      return;
+    }
+    if (action === "shellMenu") {
+      this.shellMenu = a === true;
+      return;
+    }
+    if (action === "menuAnchor") return this.menus.position(a);
+    if (action === "menuChoice") return this.menus.pick(a, b);
+
+    if (
+      [
+        "close",
+        "select",
+        "switchSpace",
+        "new",
+        "panel",
+        "focus",
+        "go",
+        "goNew",
+        "reload",
+        "back",
+        "forward",
+        "fullscreen",
+      ].includes(action)
+    )
+      this.menus.hide();
     if (action === "networkSignal") {
       if (["online", "offline", "change"].includes(a)) networkSignal(a);
       return;
@@ -904,6 +1401,7 @@ export class Browser {
         "out",
         "reset",
         "panelWidth",
+        "serviceSamples",
         "hideSuggestions",
         "setting",
         "openBackground",
@@ -954,6 +1452,56 @@ export class Browser {
       ].includes(action)
     )
       return;
+    if (action === "toolClose") return this.closeTool();
+    if (action === "vault" && this.tool?.name === "vault")
+      return this.vaultAction(a, b);
+    if (
+      action === "translate" &&
+      (a === "run" || a === "restore") &&
+      this.tool?.name === "translate"
+    )
+      return this.translateAction(a, b);
+    if (action === "deepSleep") {
+      this.closeTool();
+      if ([...windows].some((w) => w.blocked()))
+        return this.send(
+          "notice",
+          "Сначала закройте открытые диалоги во всех окнах",
+        );
+      return deep.enter(() =>
+        this.ask(
+          "Вкладки с загрузками, медиапотоками, формами или другими активными задачами останутся работать. Усыпить остальные?",
+          "Продолжить",
+        ),
+      );
+    }
+    if (action === "tool" || action === "translateText") {
+      if (this.tool) this.closeTool();
+      return this.openTool(
+        action === "translateText" ? "translate" : a,
+        action === "translateText" ? a : "",
+      );
+    }
+    if (action === "tabSleep" && tab) {
+      if (tab.sleep?.frozen) await tab.sleep.wake();
+      else if (!(await x.sleepTab(tab.id)))
+        this.send("notice", "Вкладка активна, защищена или занята");
+      return;
+    }
+    if (
+      this.tool &&
+      ![
+        "setting",
+        "min",
+        "max",
+        "quit",
+        "memory",
+        "networkSignal",
+        "hideSuggestions",
+        "panelWidth",
+      ].includes(action)
+    )
+      this.closeTool();
     if (action === "welcome" && !ctx.incognito) {
       if (
         !this.inPixel &&
@@ -989,9 +1537,7 @@ export class Browser {
         return;
       case "siteInfo":
         if (!w || t.error || !web(t.url) || w.getURL() !== t.url) return;
-        return Menu.buildFromTemplate(
-          this.siteItems(new URL(t.url).origin),
-        ).popup({ window: win });
+        return this.menus.open(this.siteItems(new URL(t.url).origin));
       case "clearSite": {
         if (
           !w ||
@@ -1055,7 +1601,19 @@ export class Browser {
         });
         return;
       }
+      case "resetNetwork":
+        if (
+          ctx.incognito ||
+          !this.connectVisible() ||
+          a !== undefined ||
+          b !== undefined
+        )
+          return;
+        ctx.network.smart.cancel();
+        p.networkProfiles = [];
+        return ctx.update();
       case "dnsCheckAll":
+        if (!s.connectEnabled || ctx.network.smart.busy) return;
         if (ctx.incognito || !this.connectVisible()) return;
         if (a === "stop") {
           ctx.network.checks.stop();
@@ -1063,10 +1621,17 @@ export class Browser {
         } else if (a === "start") await ctx.network.checks.run();
         return;
       case "connectCheck":
-        if (this.connectVisible()) await ctx.network.diagnose();
+        if (a === undefined && b === undefined && this.connectVisible())
+          await ctx.network.diagnose();
         return;
       case "serviceSamples":
-        if (this.connectVisible()) await this.readServiceTabs();
+        if (
+          a === undefined &&
+          b === undefined &&
+          s.connectEnabled &&
+          this.connectVisible()
+        )
+          await this.readServiceTabs();
         return;
       case "connectSettings":
       case "updateSettings":
@@ -1095,7 +1660,7 @@ export class Browser {
       }
       case "addonMenu": {
         if (ctx.incognito) return;
-        const items: Electron.MenuItemConstructorOptions[] = addons
+        const items: MenuItem[] = addons
           .list()
           .filter((e) => e.popup)
           .map((e) => ({
@@ -1106,21 +1671,24 @@ export class Browser {
           label: this.tr("Управление расширениями"),
           click: () => this.run("addonSettings"),
         });
-        return Menu.buildFromTemplate(items).popup({ window: win });
+        return this.menus.open(items);
       }
       case "addon": {
         if (ctx.incognito) return;
         try {
-          await addons.command(win, a, b);
+          await addons.command(win, a, b, (name) =>
+            this.ask(this.tr("Удалить расширение?") + "\n" + name),
+          );
         } catch (error) {
           if (!win.isDestroyed())
-            await dialog.showMessageBox(win, {
-              type: "error",
-              message: this.tr("Не удалось загрузить или изменить расширение"),
-              detail: this.tr(
-                "Проверьте manifest.json, совместимость с Manifest V3 и отсутствие дубликатов.",
-              ),
-            });
+            await this.ask(
+              this.tr("Не удалось загрузить или изменить расширение") +
+                "\n" +
+                this.tr(
+                  "Проверьте manifest.json, совместимость с Manifest V3 и отсутствие дубликатов.",
+                ),
+              "OK",
+            );
         }
         for (const browser of windows)
           if (!browser.ctx.incognito) {
@@ -1133,6 +1701,7 @@ export class Browser {
         return;
       }
       case "switchSpace":
+        this.menus.dispose();
         return this.switchSpace(a === true && !s.turboMode);
       case "spaceReady":
         if (!this.resumePage) {
@@ -1147,6 +1716,39 @@ export class Browser {
         return;
       case "welcomeClosed":
         return this.dismissWelcome();
+      case "translationError":
+        return this.send("notice", "Не удалось перевести текст");
+      case "featureMenu":
+        this.menus.open([
+          {
+            label: "Smart Sleep",
+            glyph: "moon",
+            click: () => this.run("tool", "sleep"),
+          },
+          {
+            label: "HLS Vault",
+            glyph: "lock-keyhole",
+            click: () => this.run("tool", "vault"),
+          },
+          {
+            label: "HLS Translate",
+            glyph: "languages",
+            enabled: !!w && !t.error,
+            click: () => this.run("tool", "translate"),
+          },
+          {
+            label: "HLS Shield",
+            glyph: "shield-check",
+            click: () => this.run("tool", "shield"),
+          },
+          { type: "separator" },
+          {
+            label: "HLS Deep Sleep",
+            glyph: "bed-double",
+            click: () => this.run("deepSleep"),
+          },
+        ]);
+        return;
       case "ready":
         if (!this.resumePage) x.covered = false;
         if (!this.panel) x.panelWidth = 0;
@@ -1158,7 +1760,17 @@ export class Browser {
         this.settingsTarget = undefined;
         return;
       case "menu":
+        this.dismissSuggestions();
         return this.menu();
+      case "engineMenu":
+        return this.menus.open(
+          Object.keys(engines).map((name) => ({
+            type: "radio",
+            checked: s.engine === name,
+            label: this.tr(name),
+            click: () => this.run("setting", "engine", name),
+          })),
+        );
       case "min":
         return win.minimize();
       case "max":
@@ -1183,12 +1795,14 @@ export class Browser {
       case "recent": {
         const entries = x.recentlyClosed();
         if (entries.length)
-          Menu.buildFromTemplate(
-            entries.map(({ id, title }) => ({
-              label: title.slice(0, 90).replaceAll("&", "&&"),
+          this.menus.open(
+            entries.map(({ id, title, image, glyph }) => ({
+              image,
+              glyph,
+              label: title.slice(0, 90),
               click: () => x.reopen(id),
             })),
-          ).popup({ window: win });
+          );
         return;
       }
       case "moveLeft":
@@ -1248,17 +1862,19 @@ export class Browser {
           ctx.session.preconnect({ url: a, numSockets: 1 });
         return;
       case "overview":
-        Menu.buildFromTemplate(
+        this.menus.open(
           x.items.map((item) => ({
-            label: (item.url ? item.title : this.tr(item.title)).replaceAll(
-              "&",
-              "&&",
-            ),
+            label: item.url
+              ? pageTitle(item.url, item.title)
+              : this.tr(item.title),
+            image: item.url
+              ? this.ctx.profile.icons[new URL(item.url).origin]
+              : undefined,
             type: "radio" as const,
             checked: item === x.active,
             click: () => x.select(item),
           })),
-        ).popup({ window: win });
+        );
         return;
       case "copyTab":
         if (tab && web(tab.url)) clipboard.writeText(tab.url);
@@ -1289,7 +1905,20 @@ export class Browser {
       }
       case "tabMenu":
         if (tab)
-          Menu.buildFromTemplate([
+          this.menus.open([
+            ...(tab.view && tab !== t && !tab.error
+              ? [
+                  {
+                    label: this.tr(
+                      tab.sleep?.frozen
+                        ? "Разбудить вкладку"
+                        : "Усыпить вкладку",
+                    ),
+                    glyph: "moon",
+                    click: () => this.run("tabSleep", tab.id),
+                  },
+                ]
+              : []),
             {
               label: this.tr(tab.pinned ? "Открепить" : "Закрепить"),
               click: () => this.run("pin", tab.id),
@@ -1343,7 +1972,7 @@ export class Browser {
               click: () => this.run("others", tab.id),
             },
             { label: this.tr("Закрыть вкладку"), click: () => x.close(tab) },
-          ]).popup({ window: win });
+          ]);
         return;
       case "focus":
         win.webContents.focus();
@@ -1432,7 +2061,8 @@ export class Browser {
       case "forward":
         return x.navigate(action);
       case "trail":
-        if (a === "back" || a === "forward") x.historyMenu(a);
+        if (a === "back" || a === "forward")
+          x.historyMenu(a, (items) => this.menus.open(items));
         return;
       case "reload":
         if (t.error) x.load(t, t.url);
@@ -1665,7 +2295,12 @@ export class Browser {
           ctx.downloads.clearFinished();
         return;
       case "panel":
-        if (this.inPixel && a && a !== "studio") return;
+        if (
+          this.inPixel &&
+          a &&
+          !["studio", "smart", "smartDetails"].includes(a)
+        )
+          return;
         if (
           ![
             "",
@@ -1677,12 +2312,15 @@ export class Browser {
             "overview",
             "themes",
             "connect",
+            "smart",
+            "smartDetails",
             "studio",
           ].includes(a)
         )
           return;
         this.panel = a;
-        if (a === "settings" || a === "connect") this.render();
+        if (["settings", "connect", "smart", "smartDetails"].includes(a))
+          this.render();
         this.panelData();
         return;
       case "panelWidth":
@@ -1702,6 +2340,33 @@ export class Browser {
           !regular.profile.settings.nightModeEnabled,
         );
       case "setting":
+        if (
+          [
+            "connectEnabled",
+            "smartAuto",
+            "videoDiagnostics",
+            "dnsBackup",
+          ].includes(a)
+        ) {
+          if (wizard === this || !this.connectVisible()) return;
+          if (
+            a === "dnsBackup"
+              ? ctx.incognito || typeof b !== "string" || b === s.dnsProvider
+              : typeof b !== "boolean"
+          )
+            return;
+          const previous = s[a as keyof typeof s];
+          change(s, a, b);
+          if (previous === s[a as keyof typeof s]) return;
+          if (a === "videoDiagnostics")
+            ctx.network.metrics.configure(
+              s.connectEnabled,
+              s.videoDiagnostics,
+              s.turboMode,
+            );
+          else ctx.network.configure();
+          return ctx.update();
+        }
         if (a === "secureDns" || a === "dnsProvider") {
           if (ctx.incognito || wizard === this) return;
           const candidate = { ...s };
@@ -1712,6 +2377,7 @@ export class Browser {
           )
             return;
           try {
+            ctx.network.smart.cancel();
             app.configureHostResolver(resolverOptions(candidate));
           } catch {
             this.send(
@@ -1721,6 +2387,7 @@ export class Browser {
             return this.refresh();
           }
           change(s, a, b);
+          if (s.dnsBackup === s.dnsProvider) s.dnsBackup = "";
           for (const context of contexts()) {
             void context.session.clearHostResolverCache().catch(() => {});
             context.network.signal("dns");
@@ -1744,6 +2411,18 @@ export class Browser {
           updater.schedule(b);
         }
         change(s, a, b);
+        if (a === "sleepExcept" || a === "smartSleep")
+          for (const window of windows)
+            for (const space of window.spaces())
+              if (space.ctx === ctx)
+                for (const item of space.items)
+                  if (item.sleep?.frozen) void item.sleep.wake();
+        if (a === "turboMode")
+          ctx.network.metrics.configure(
+            s.connectEnabled,
+            s.videoDiagnostics,
+            s.turboMode,
+          );
         if (a === "zoom") return ctx.update("zoom");
         if (wizard === this)
           void p.flush().catch(() => this.send("welcomeError"));

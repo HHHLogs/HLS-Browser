@@ -11,8 +11,15 @@ export class Downloads {
     s: Session,
     private profile: Profile,
     private update: () => void,
+    private shield: import("./shield").Shield,
+    private warning: () => void,
   ) {
-    s.on("will-download", (_, item) => {
+    s.on("will-download", (event, item) => {
+      if (this.shield.download([...item.getURLChain(), item.getURL()])) {
+        event.preventDefault();
+        this.warning();
+        return;
+      }
       const id = randomUUID();
       const { directory, ask } = profile.settings;
       const dir = directory || app.getPath("downloads");

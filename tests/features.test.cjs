@@ -1,0 +1,192 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { mkdtemp, readFile, writeFile, rm } = require("node:fs/promises");
+const { setTimeout: pause } = require("node:timers/promises");
+const path = require("node:path");
+const {
+  Vault,
+  generatedPassword,
+  loginOrigin,
+  fillLogin,
+} = require("../dist/vault");
+const { loadShield, Shield, connection, threat } = require("../dist/shield");
+const { DeepSleepController, due, excluded } = require("../dist/sleep");
+const { defaults, change } = require("../dist/settings");
+const { language, translator } = require("../dist/translate");
+
+test("Vault ciphertext, edit, reuse, ownership, expiry, integrity", async (t) => {
+  const dir = await mkdtemp(path.join(require("node:os").tmpdir(), "vault-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "vault.bin"),
+    events = [],
+    master = generatedPassword();
+  const v = new Vault(file, (id) => events.push(id));
+  const item = {
+    login: "private-reader",
+    origin: "https://example.org",
+    secret: generatedPassword(),
+  };
+  await assert.rejects(v.unlock(1, "tiny", true));
+  await v.unlock(1, master, true);
+  await v.update(1, item);
+  const first = v.list(1)[0];
+  assert(!("secret" in first));
+  assert.throws(() => v.list(2));
+  await v.update(1, { ...item, login: "other" });
+  assert(v.list(1).every((e) => e.reused));
+  await assert.rejects(
+    v.update(1, { ...first, origin: "https://other.example" }),
+  );
+  await v.update(1, { ...first, login: "changed" });
+  assert.equal(v.entry(1, first.id).secret, item.secret);
+  await v.update(1, { id: first.id }, true);
+  assert.deepEqual(
+    v.list(1).map((e) => e.reused),
+    [false],
+  );
+  v.lock(1);
+  assert.throws(() => v.entry(1, first.id));
+  const raw = await readFile(file);
+  for (const name of [master, item.secret, item.origin, "other"])
+    assert(!raw.includes(name));
+  await assert.rejects(v.unlock(1, generatedPassword(), false));
+  await assert.rejects(v.unlock(1, master, true));
+  const expiring = new Vault(file, (id) => events.push(id), 30);
+  await expiring.unlock(8, master, false);
+  assert.equal(expiring.list(8).length, 1);
+  await pause(80);
+  assert.equal(events.at(-1), 8);
+  assert(!expiring.open(8));
+  raw[raw.length - 1] ^= 1;
+  await writeFile(file, raw);
+  await assert.rejects(v.unlock(1, master, false));
+  assert(!v.open(1));
+});
+test("Vault refuses HTTP, credentials in URLs and mismatched origins before page access", async () => {
+  assert.equal(
+    loginOrigin("https://EXAMPLE.org:443/login"),
+    "https://example.org",
+  );
+  for (const url of [
+    "https://untrusted@example.org",
+    "http://example.org",
+    "file:///login",
+    "data:text/plain,password",
+  ])
+    assert.equal(loginOrigin(url), "");
+  for (const url of [
+    "https://example.org:8443",
+    "https://sub.example.org",
+    "https://example.org.invalid",
+    "http://example.org",
+  ])
+    assert.equal(
+      await fillLogin({ getURL: () => url }, { origin: "https://example.org" }),
+      false,
+    );
+});
+test("Shield handles boundaries of real offline lists, redirects, stats and AdBlock independently", async () => {
+  await loadShield();
+  const a = new Shield(),
+    b = new Shield();
+  for (const kind of ["phishing", "ransomware", "tracking"]) {
+    const hosts = (
+      await readFile(
+        path.join(__dirname, "../dist/shield", kind + ".txt"),
+        "utf8",
+      )
+    ).split("\n");
+    for (const host of [
+      hosts[0],
+      hosts[Math.floor(hosts.length / 2)],
+      hosts.at(-1),
+    ]) {
+      if (kind === "tracking") {
+        assert(
+          a.decide(
+            "https://" + host,
+            "image",
+            { blockTrackers: true },
+            "https://example.invalid",
+          ),
+        );
+      } else {
+        assert(threat(host + "."));
+        assert(
+          a.download(["https://example.invalid", "https://" + host + "/abc"]),
+        );
+      }
+    }
+  }
+  assert.equal(a.counts.downloads, 6);
+  assert.equal(b.counts.downloads, 0);
+  assert(!a.decide("https://example.org/", "mainFrame", defaults));
+  assert(!a.decide("https://notdoubleclick.net/", "image", { adblock: true }));
+  assert.equal(
+    a.decide("https://a.doubleclick.net/", "image", { adblock: true }),
+    "ads",
+  );
+  assert(!a.decide("https://a.doubleclick.net/", "image", { adblock: false }));
+  assert(connection("https://exаmple.invalid").suspicious);
+  assert(!connection("https://пример.рф").suspicious);
+  assert(!connection("http://example.org").https);
+});
+test("Smart Sleep scheduling, host boundaries and preferences", () => {
+  const prefs = { ...defaults };
+  for (const minutes of [5, 10, 15, 30, 60]) {
+    change(prefs, "sleepMinutes", minutes);
+    assert.equal(prefs.sleepMinutes, minutes);
+    assert(!due(1, minutes, minutes * 60000));
+    assert(due(1, minutes, minutes * 60000 + 1));
+  }
+  change(prefs, "sleepMinutes", -1);
+  assert.equal(prefs.sleepMinutes, 60);
+  change(prefs, "sleepExcept", "Example.org,example.org, site.test");
+  assert(excluded("sub.example.org", prefs.sleepExcept));
+  assert(!excluded("notexample.org", prefs.sleepExcept));
+  change(prefs, "translateLanguages", "ru,de,en,ru");
+  assert.equal(prefs.translateLanguages, "ru,en");
+});
+test("Deep Sleep waits for consent and all windows, coalesces wake requests and survives stale acknowledgements", async () => {
+  const states = [],
+    paused = [];
+  let resumes = 0;
+  const a = {
+    blocked: () => false,
+    protected: async () => true,
+    prepare: async () => {},
+    instant: () => false,
+    sleepPhase: (s) => states.push(s),
+    resume: async () => {
+      resumes++;
+    },
+  };
+  const b = { ...a, instant: () => true, sleepPhase: () => {} };
+  const deep = new DeepSleepController(
+    () => [a, b],
+    (value) => paused.push(value),
+  );
+  await deep.enter(async () => false);
+  assert(!deep.active);
+  await Promise.all(
+    Array.from({ length: 8 }, () => deep.enter(async () => true)),
+  );
+  assert.equal(deep.phase, "FallingAsleep");
+  deep.ack(a, "WakingUp");
+  deep.ack(a, "FallingAsleep");
+  assert.equal(deep.phase, "Sleeping");
+  deep.wake();
+  deep.wake();
+  deep.ack(a, "WakingUp");
+  await pause(0);
+  assert.deepEqual(states, ["FallingAsleep", "Sleeping", "WakingUp", "Awake"]);
+  assert.deepEqual(paused, [true, false]);
+  assert.equal(resumes, 2);
+});
+test("Local Russian to English model and language hints", async () => {
+  assert.equal(language("Hello, world"), "en");
+  assert.equal(language("Привет, мир"), "ru");
+  assert(!language("12345"));
+  const result = await translator.translate(["Доброе утро."], "ru", "en");
+  assert.match(result[0], /morning/i);
+});

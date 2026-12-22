@@ -1,3 +1,4 @@
+import { Shield } from "./shield";
 import { NetworkEngine } from "./network";
 import { session, app } from "electron";
 import { randomUUID } from "node:crypto";
@@ -7,6 +8,8 @@ import { allowed, fullscreenOrigin } from "./permissions";
 
 export class Context {
   readonly session;
+  readonly shield = new Shield();
+  readonly busyRequests = new Map<number, number>();
   readonly downloads;
   readonly network;
   fullscreen = new WeakMap<
@@ -43,29 +46,50 @@ export class Context {
           allowed(profile.grants, d.requestingUrl, p, wc.getURL()),
       );
     });
-    const adHosts = [
-      "doubleclick.net",
-      "googlesyndication.com",
-      "googleadservices.com",
-      "adnxs.com",
-      "adsrvr.org",
-      "ads.yahoo.com",
-    ];
+    // Electron allows one listener per event. Shield and AdBlock decide together.
     s.webRequest.onBeforeRequest(
-      { urls: adHosts.map((host) => "*://*." + host + "/*") },
-      (details, cb) => {
-        cb({
-          cancel:
-            profile.settings.adblock && details.resourceType !== "mainFrame",
-        });
+      { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
+      (d, cb) => {
+        const reason = this.shield.decide(
+          d.url,
+          d.resourceType,
+          profile.settings,
+          d.webContents && !d.webContents.isDestroyed()
+            ? d.webContents.getURL()
+            : undefined,
+        );
+        if (reason && d.resourceType === "media")
+          this.network.metrics.blocked(d.webContentsId);
+        if (
+          !reason &&
+          d.webContentsId &&
+          (!["GET", "HEAD", "OPTIONS"].includes(d.method) ||
+            d.resourceType === "xhr")
+        )
+          this.busyRequests.set(d.id, d.webContentsId);
+        cb({ cancel: !!reason });
       },
     );
-    this.network = new NetworkEngine(s, () => {
-      for (const fn of this.listeners) fn("connect");
-    });
+    this.network = new NetworkEngine(
+      s,
+      () => {
+        for (const fn of this.listeners) fn("connect");
+      },
+      profile,
+      incognito,
+      (id) => this.busyRequests.delete(id),
+    );
     s.setDevicePermissionHandler(() => false);
     s.setDownloadPath(app.getPath("downloads"));
-    this.downloads = new Downloads(s, profile, () => this.update("downloads"));
+    this.downloads = new Downloads(
+      s,
+      profile,
+      () => this.update("downloads"),
+      this.shield,
+      () => {
+        for (const fn of this.listeners) fn("blockedDownload");
+      },
+    );
   }
   update(page?: string, origin?: string) {
     this.profile.schedule();

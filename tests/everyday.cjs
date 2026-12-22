@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, Menu } = require("electron");
+const { app, BrowserWindow, dialog } = require("electron");
 const { setTimeout: pause } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -363,21 +363,32 @@ async function run() {
   key(guest(), "S", ["control"]);
   await saved("mhtml", "multipart/related");
   assert(fs.readFileSync(out("mhtml"), "latin1").includes("Orion"));
-  let template;
-  const original = Menu.buildFromTemplate;
-  Menu.buildFromTemplate = (items) => {
-    template = items;
-    return { popup() {} };
+  const menuView = () =>
+    win.contentView.children.find((view) =>
+      view.webContents.getURL().endsWith("/menu.html"),
+    );
+  const menuRead = async (code) =>
+    menuView()?.webContents.executeJavaScript(code, true);
+  const menuClick = async (label) => {
+    await check("menu action " + label, () =>
+      menuRead(
+        'Array.from(document.querySelectorAll("#popup button")).some(btn=>btn.querySelector("span").textContent===' +
+          JSON.stringify(label) +
+          ")",
+      ),
+    );
+    await menuRead(
+      'Array.from(document.querySelectorAll("#popup button")).find(btn=>btn.querySelector("span").textContent===' +
+        JSON.stringify(label) +
+        ").click()",
+    );
+    await check("menu detached", () => !menuView());
   };
   await ui(
     '$("#back").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true}))',
   );
-  await check("history dropdown", () =>
-    template?.some((item) => item.label === "Планеты"),
-  );
-  template.find((item) => item.label === "Планеты").click();
+  await menuClick("Планеты");
   await page("/two");
-  template = undefined;
   guest().emit(
     "context-menu",
     {},
@@ -389,13 +400,16 @@ async function run() {
       editFlags: { canCopy: true, canSelectAll: true },
     },
   );
-  assert(template.some((i) => i.label?.startsWith("Искать в")));
-  template.find((i) => i.label === "Открыть в фоновой вкладке").click();
+  await check("selection search", () =>
+    menuRead(
+      'document.querySelector("#popup").textContent.includes("Искать в")',
+    ),
+  );
+  await menuClick("Открыть в фоновой вкладке");
   await wait(
     "context menu creates inactive tab",
     "state.tabs.length===3&&current.pinned&&state.tabs[2].url.endsWith('/one')",
   );
-  Menu.buildFromTemplate = original;
 
   const live = guest(),
     webTop = win.contentView.children[0].getBounds().y;
@@ -560,24 +574,30 @@ async function run() {
     name: "separate",
     value: "two",
   });
-  template = undefined;
-  Menu.buildFromTemplate = (items) => {
-    template = items;
-    return { popup() {} };
+  const clearSite = async () => {
+    await click("#scheme");
+    await check("site menu for current origin", () =>
+      menuRead(
+        'document.querySelector("#popup").textContent.includes(' +
+          JSON.stringify(base) +
+          ")",
+      ),
+    );
+    assert.equal(
+      await menuRead(
+        'document.querySelectorAll("[role=menuitemcheckbox]").length',
+      ),
+      3,
+    );
+    assert.equal(
+      await menuRead(
+        'document.querySelectorAll("[role=menuitemcheckbox]:disabled").length',
+      ),
+      3,
+    );
+    await menuClick("Удалить данные этого сайта");
   };
-  await click("#scheme");
-  await check("site menu for current origin", () =>
-    template?.some((i) => i.label === base),
-  );
-  assert.equal(template.filter((i) => i.type === "checkbox").length, 3);
-  assert(
-    template.filter((i) => i.type === "checkbox").every((i) => !i.enabled),
-  );
-  Menu.buildFromTemplate = original;
-  const clearSite = template.find(
-    (i) => i.label === "Удалить данные этого сайта",
-  ).click;
-  clearSite();
+  await clearSite();
   await wait(
     "confirm site data removal",
     '$("#confirm")?.innerText.includes(' + JSON.stringify(base) + ")",
@@ -588,7 +608,7 @@ async function run() {
     await live.executeJavaScript('localStorage.getItem("check")'),
     "stored",
   );
-  clearSite();
+  await clearSite();
   await wait("confirm for correct host", '!!$("#confirm[open]")');
   await click("#confirm .primary");
   await check(

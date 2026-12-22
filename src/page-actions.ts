@@ -2,11 +2,9 @@ import {
   app,
   clipboard,
   dialog,
-  Menu,
   type BrowserWindow,
   type WebContents,
   type ContextMenuParams,
-  type MenuItemConstructorOptions,
 } from "electron";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -60,14 +58,13 @@ export async function exportPage(
 }
 
 export function pageMenu(
-  win: BrowserWindow,
   w: WebContents,
   p: ContextMenuParams,
   profile: Profile,
   run: (action: string, value?: string) => void,
 ) {
   const tr = (s: string) => profile.translate(s);
-  const menu: MenuItemConstructorOptions[] = [];
+  const menu: import("./menu").MenuItem[] = [];
   const divider = () => {
     if (menu.length) menu.push({ type: "separator" });
   };
@@ -120,13 +117,16 @@ export function pageMenu(
   if (query && !p.isEditable) {
     divider();
     add("Копировать", () => w.copy());
+    add("Перевести", () =>
+      run("translateText", p.selectionText.slice(0, 12000)),
+    );
     const engine = profile.settings.engine;
     add(
       tr("Искать в") +
         " " +
         tr(engine) +
         " · " +
-        query.slice(0, 48).replace(/\s+/g, " ").replaceAll("&", "&&"),
+        query.slice(0, 48).replace(/\s+/g, " "),
       () => run("openLink", engines[engine] + encodeURIComponent(query)),
     );
   }
@@ -142,5 +142,5 @@ export function pageMenu(
   }
   if (!link || p.isEditable)
     add("Выделить всё", () => w.selectAll(), edit.canSelectAll);
-  Menu.buildFromTemplate(menu).popup({ window: win });
+  return menu;
 }

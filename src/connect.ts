@@ -1,8 +1,14 @@
 import type { ConfigureHostResolverOptions, Session } from "electron";
 
 import { providers, type Provider } from "./resolvers";
+import { adapters, serviceIds, type Service } from "./services";
+export { serviceFor, type Service } from "./services";
 export { providers, type Provider };
 export const connectDefaults = {
+  connectEnabled: true,
+  smartAuto: false,
+  videoDiagnostics: false,
+  dnsBackup: "" as Provider | "",
   secureDns: false,
   dnsProvider: "Cloudflare" as Provider,
   autoRecover: true,
@@ -19,18 +25,6 @@ export function resolverOptions({
     secureDnsMode: secureDns ? "secure" : "off",
     secureDnsServers: secureDns ? [providers[dnsProvider]] : [],
   };
-}
-export const services = {
-  youtube: "www.youtube.com",
-  telegram: "web.telegram.org",
-};
-export type Service = keyof typeof services;
-export function serviceFor(url: string): Service | undefined {
-  const u = URL.parse(url);
-  if (u?.protocol !== "https:" || u.port) return;
-  if (u.hostname === services.telegram) return "telegram";
-  if (["www.youtube.com", "youtube.com", "m.youtube.com"].includes(u.hostname))
-    return "youtube";
 }
 export function category(error: unknown) {
   // Never pass exception messages (possibly containing a URL) to the UI.
@@ -57,9 +51,9 @@ export function category(error: unknown) {
     return "transport";
   return "other";
 }
-type Failure = ReturnType<typeof category>;
+export type Failure = ReturnType<typeof category>;
 export type Probe = { ms: number; error?: Failure; status?: number };
-type Results = { dns: Probe; https: Probe };
+export type Results = { dns: Probe; https: Probe };
 type Transport = Pick<Session, "resolveHost" | "fetch">;
 async function timeProbe(
   signal: AbortSignal,
@@ -83,7 +77,7 @@ async function timeProbe(
   }
 }
 
-// Manual only. No cookies, referrer, credentials, page data or redirect hops.
+// Manual or explicitly opted-in Smart Auto checks only. No cookies, referrer, credentials, page data or redirect hops.
 export class Diagnostics {
   results: Partial<Record<Service, Results>> = {};
   checkedAt?: number;
@@ -108,7 +102,7 @@ export class Diagnostics {
     const timeout = setTimeout(() => controller.abort(), this.deadline);
     try {
       const checkHost = async (service: Service) => {
-        const host = services[service];
+        const host = adapters[service].host;
         const [dns, https] = await Promise.all([
           timeProbe(signal, async () => {
             const reply = await this.session.resolveHost(host, {
@@ -132,12 +126,16 @@ export class Diagnostics {
         ]);
         return { dns, https };
       };
-      const [youtube, telegram] = await Promise.all([
-        checkHost("youtube"),
-        checkHost("telegram"),
-      ]);
+      const entries: Partial<Record<Service, Results>> = {};
+      for (let i = 0; i < serviceIds.length && !signal.aborted; i += 2) {
+        await Promise.all(
+          serviceIds.slice(i, i + 2).map(async (id) => {
+            entries[id] = await checkHost(id);
+          }),
+        );
+      }
       if (this.active === controller) {
-        this.results = { youtube, telegram };
+        this.results = entries;
         this.checkedAt = Date.now();
       }
     } finally {
@@ -187,6 +185,9 @@ export class Recovery {
       for (const job of this.jobs.values())
         job.due = Math.min(job.due, Date.now() + 400);
     this.arm();
+  }
+  get pending() {
+    return this.jobs.size;
   }
   private arm() {
     clearTimeout(this.timer);

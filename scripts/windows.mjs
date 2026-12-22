@@ -30,7 +30,7 @@ console.log(
     electronZipDir,
     out: "release",
     overwrite: true,
-    asar: true,
+    asar: { unpackDir: "dist/lingua" },
     prune: false,
     ignore: /^\/(?!dist(?:\/|$)|ui(?:\/|$)|package\.json$)/,
   }),

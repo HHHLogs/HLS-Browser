@@ -9,12 +9,10 @@ app.setPath("sessionData", root);
 app.getPreferredSystemLanguages = () => ["ru-RU"];
 const src = path.join(root, "fixture");
 let consent = 0,
-  prompts = [],
-  errors = 0;
+  prompts = [];
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [src] });
 dialog.showMessageBox = async (_, opts) => {
-  if (opts.type === "error") errors++;
-  else prompts.push(opts);
+  prompts.push(opts);
   return { response: consent };
 };
 const server = require("node:http").createServer((req, res) => {
@@ -57,7 +55,12 @@ async function run() {
     const file = (name, value) => fs.writeFileSync(path.join(src, name), value);
     file("manifest.json", "{}");
     await action("install");
-    await check("reject invalid manifest", () => errors === 1);
+    await wait(
+      "reject invalid manifest",
+      '$("#confirm")?.innerText.includes("manifest.json")',
+    );
+    await click("#confirm .primary");
+    await wait("dismiss error", '!$("#confirm")');
     file(
       "manifest.json",
       JSON.stringify({
@@ -109,7 +112,12 @@ async function run() {
     );
     assert.equal(installed().length, 1);
     await action("install");
-    await check("reject duplicate", () => errors === 2);
+    await wait(
+      "reject duplicate",
+      '$("#confirm")?.innerText.includes("manifest.json")',
+    );
+    await click("#confirm .primary");
+    await wait("dismiss error", '!$("#confirm")');
     fs.rmSync(src, { recursive: true });
     await click(".drawer-close");
   } else {
@@ -233,10 +241,16 @@ async function run() {
     );
     priv.close();
     await action("remove");
-    await check("removal confirmation", () => prompts.length === 1);
+    await wait(
+      "removal confirmation",
+      '$("#confirm")?.innerText.includes("HLS Fixture")',
+    );
+    await click("#confirm button:not(.primary)");
+    await wait("cancel removal", '!$("#confirm")');
     assert.equal(installed().length, 1);
-    consent = 1;
     await action("remove");
+    await wait("confirm removal", '!!$("#confirm[open]")');
+    await click("#confirm .primary");
     await wait("removed", "state.extensions.length===0");
     assert.equal(installed().length, 0);
     assert.deepEqual(fs.readdirSync(path.join(root, "hls-extensions")), []);
