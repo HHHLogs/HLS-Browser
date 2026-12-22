@@ -112,7 +112,12 @@ async function run() {
     );
     assert.equal(win.contentView.children[0].getBounds().y, 124);
     assert.equal(persisted.bookmarks[0].title, "Космос");
-    assert.equal(persisted.transfers.length, 0);
+    assert.equal(persisted.transfers, undefined);
+    const loaded = new (require("../dist/settings").Profile)(
+      path.join(root, "profile.json"),
+    );
+    await loaded.load();
+    assert.equal(loaded.transfers.length, 0);
     const first = guest();
     await send("window");
     const findOther = () =>

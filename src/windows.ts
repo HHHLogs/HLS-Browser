@@ -1721,6 +1721,7 @@ export class Browser {
           if (key === "history" || key === "bookmarks" || key === linksKey) {
             if (key === "bookmarks") removeBookmark(p, b);
             else p[key] = p[key].filter((l) => l.url !== b);
+            if (key === "history") p.schedule("history");
             if (web(b)) {
               const origin = new URL(b).origin;
               if (

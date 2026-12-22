@@ -232,7 +232,12 @@ async function test() {
       () => profile().windows[0]?.urls.includes(link),
       "open tabs saved",
     );
-    assert.equal(profile().history.length, 0);
+    assert.equal(profile().history, undefined);
+    const loaded = new (require("../dist/settings").Profile)(
+      path.join(root, "profile.json"),
+    );
+    await loaded.load();
+    assert.equal(loaded.history.length, 0);
   } finally {
     server.close();
   }

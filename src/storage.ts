@@ -1,0 +1,102 @@
+import { Worker } from "node:worker_threads";
+import path from "node:path";
+import type { Profile } from "./settings";
+import type { loadSnapshot } from "./profile-data";
+
+export type Snapshot = Pick<
+  Profile,
+  | "welcomeStep"
+  | "addons"
+  | "siteZoom"
+  | "studio"
+  | "settings"
+  | "bookmarks"
+  | "shortcuts"
+  | "grants"
+  | "windows"
+> &
+  Partial<Pick<Profile, "history" | "transfers">> & {
+    icons?: { reset: boolean; set: Record<string, string>; remove: string[] };
+  };
+export type StorageJob = { file: string; snapshot?: Snapshot };
+
+// Serialized by Profile.pending. Open the database only during a transaction,
+// so an idle worker holds no file handles and cannot delay exit.
+export class Storage {
+  private worker?: Worker;
+  private previous?: Profile["icons"];
+  private request<T>(job: StorageJob) {
+    return new Promise<T>((resolve, reject) => {
+      const w = (this.worker ??= new Worker(
+        path.join(__dirname, "storage-worker.js"),
+      ));
+      w.ref();
+      const finish = () => {
+        clearTimeout(deadline);
+        w.off("message", done);
+        w.off("error", failed);
+        w.off("exit", exit);
+        w.unref();
+      };
+      const failed = (err: Error) => {
+        finish();
+        this.worker = undefined;
+        void w.terminate();
+        reject(err);
+      };
+      const exit = () => failed(Error("Profile worker stopped"));
+      const done = (reply: { error?: string; value: T }) => {
+        finish();
+        if (reply.error) reject(Error(reply.error));
+        else resolve(reply.value);
+      };
+      const deadline = setTimeout(
+        () => failed(Error("Profile storage timeout")),
+        20000,
+      );
+      w.once("message", done);
+      w.once("error", failed);
+      w.once("exit", exit);
+      try {
+        w.postMessage(job);
+      } catch (e) {
+        failed(e as Error);
+      }
+    });
+  }
+  async load(file: string) {
+    const result = await this.request<Awaited<ReturnType<typeof loadSnapshot>>>(
+      { file },
+    );
+    if (result.data?.storage === 1 && !result.recovered)
+      this.previous = { ...(result.data.icons as Profile["icons"]) };
+    return result;
+  }
+  async write(file: string, p: Profile, delta: Set<string>) {
+    const previous = this.previous;
+    const snapshot: Snapshot = {
+      welcomeStep: p.welcomeStep,
+      addons: p.addons,
+      siteZoom: p.siteZoom,
+      studio: p.studio,
+      settings: p.settings,
+      bookmarks: p.bookmarks,
+      shortcuts: p.shortcuts,
+      grants: p.grants,
+      windows: p.windows,
+    };
+    if (!previous || delta.has("history")) snapshot.history = p.history;
+    if (!previous || delta.has("downloads")) snapshot.transfers = p.transfers;
+    const icons = { ...p.icons };
+    const set = Object.fromEntries(
+      Object.entries(icons).filter(([key, value]) => previous?.[key] !== value),
+    );
+    const remove = Object.keys(previous ?? {}).filter(
+      (key) => !Object.hasOwn(icons, key),
+    );
+    if (!previous || remove.length || Object.keys(set).length)
+      snapshot.icons = { reset: !previous, set, remove };
+    await this.request<void>({ file, snapshot });
+    this.previous = icons;
+  }
+}

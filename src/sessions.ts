@@ -68,7 +68,7 @@ export class Context {
     this.downloads = new Downloads(s, profile, () => this.update("downloads"));
   }
   update(page?: string, origin?: string) {
-    this.profile.schedule();
+    this.profile.schedule(page);
     for (const fn of this.listeners) fn(page, origin);
   }
   dispose() {

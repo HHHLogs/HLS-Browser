@@ -1,3 +1,4 @@
+import { Storage } from "./storage";
 import { sessionSnapshot, restorable } from "./privacy";
 import { connectDefaults, providers, type Provider } from "./connect";
 import { validRecord, type Installed } from "./extensions";
@@ -144,13 +145,15 @@ export class Profile {
   grants: Record<string, string[]> = {};
   siteZoom: Record<string, number> = {};
   windows: SavedSpace[] = [];
+  private readonly storage = new Storage();
+  private dirty = new Set<string>();
   private pending = Promise.resolve();
   private timer?: NodeJS.Timeout;
   constructor(private file?: string) {}
   recovered = false;
   async load() {
     if (!this.file) return;
-    const { data, recovered } = await clean.loadSnapshot(this.file);
+    const { data, recovered } = await this.storage.load(this.file);
     this.recovered = recovered;
     if (!data) return;
     if (Array.isArray(data.addons))
@@ -169,7 +172,9 @@ export class Profile {
       this.settings.directory = data.settings.directory;
     for (const k of ["history", "bookmarks", "shortcuts"] as const)
       if (Array.isArray(data[k])) this[k] = clean.links(data[k]);
-    this.history = this.history.slice(0, 2000);
+    this.history = this.history
+      .filter((item) => restorable(item.url, true))
+      .slice(0, 2000);
     for (const link of this.history)
       link.title = pageTitle(link.url, link.title);
     for (const [key, value] of Object.entries(data.studio || {}))
@@ -193,44 +198,34 @@ export class Profile {
         this.siteZoom[origin] = percent;
     }
     this.transfers = clean.transfers(data.transfers);
+    if (data.storage !== 1 || recovered) await this.flush();
   }
-  schedule() {
+  schedule(scope?: string) {
+    if (scope) this.dirty.add(scope);
     if (this.file && !this.timer)
       this.timer = setTimeout(() => {
-        this.flush();
+        void this.flush(false);
       }, 600);
   }
-  flush() {
+  flush(all = true) {
     clearTimeout(this.timer);
     this.timer = undefined;
     const file = this.file;
     if (file) {
-      const {
-        settings,
-        history,
-        bookmarks,
-        shortcuts,
-        grants,
-        transfers,
-        windows,
-      } = this;
-      const data = {
-        welcomeStep: this.welcomeStep,
-        addons: this.addons,
-        siteZoom: this.siteZoom,
-        icons: this.icons,
-        studio: this.studio,
-        settings,
-        history: history.filter((item) => restorable(item.url, true)),
-        bookmarks,
-        shortcuts,
-        grants,
-        transfers,
-        windows: settings.restore
-          ? sessionSnapshot(windows, settings.saveHistory)
-          : [],
-      };
-      const writing = this.pending.then(() => clean.saveSnapshot(file, data));
+      if (all) {
+        this.dirty.add("history");
+        this.dirty.add("downloads");
+      }
+      const writing = this.pending.then(async () => {
+        const delta = this.dirty;
+        this.dirty = new Set();
+        try {
+          await this.storage.write(file, this, delta);
+        } catch (err) {
+          for (const key of delta) this.dirty.add(key);
+          throw err;
+        }
+      });
       this.pending = writing.catch((e) => {
         console.error("Profile save failed", e);
       });
