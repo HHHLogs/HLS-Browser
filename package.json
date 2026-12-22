@@ -28,9 +28,6 @@
     "sharp": "0.35.6",
     "typescript": "7.0.2"
   },
-  "overrides": {
-    "plist": "5.0.1"
-  },
   "productName": "HLS Browser",
   "engines": {
     "node": ">=22.13.0"

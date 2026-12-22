@@ -1,4 +1,5 @@
 import { signWindows } from "./authenticode.mjs";
+import { harden } from "./harden.mjs";
 import { packager } from "@electron/packager";
 import { createHash } from "node:crypto";
 import { access } from "node:fs/promises";
@@ -56,4 +57,6 @@ for (const name of workerModules)
       name + ".js",
     ),
   );
-signWindows(path.resolve("release/HLS Browser-win32-x64/HLS Browser.exe"));
+const program = path.resolve("release/HLS Browser-win32-x64/HLS Browser.exe");
+await harden(program);
+signWindows(program);
