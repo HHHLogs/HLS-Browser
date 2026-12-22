@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView } from "electron";
 import path from "node:path";
+import { awaken } from "./layer";
 import type { Suggestion } from "./suggestions";
 
 // Native Chromium pages are above the shell. Attach a sandboxed list only
@@ -47,7 +48,7 @@ export class SuggestionView {
         },
       }));
       v.setBackgroundColor("#00000000");
-      v.setVisible(false);
+      awaken(this.win, v);
       const contents = v.webContents;
       contents.setWindowOpenHandler(() => ({ action: "deny" }));
       contents.on("will-navigate", (e) => e.preventDefault());
@@ -80,17 +81,13 @@ export class SuggestionView {
         .catch(() => {
           if (this.view === v) this.dispose();
         });
-    }
+    } else if (!this.view.getVisible()) awaken(this.win, this.view);
     this.paint();
   }
   private paint() {
     if (!this.loaded || !this.pending || !this.view || !this.bounds) return;
     this.view.setBounds(this.bounds);
     this.view.webContents.send("results", this.pending);
-    if (!this.view.getVisible()) {
-      this.win.contentView.addChildView(this.view);
-      this.view.setVisible(true);
-    }
   }
   hide() {
     this.pending = undefined;
