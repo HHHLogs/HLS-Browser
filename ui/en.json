@@ -451,5 +451,9 @@
   "Подождать": "Wait",
   "Перезапустить": "Restart",
   "Интерфейс несколько раз завершился с ошибкой. Повторить запуск?": "The interface crashed repeatedly. Retry?",
-  "Расширение не загружено. Проверьте файлы или переустановите из доверенного источника.": "Extension not loaded. Check files or reinstall from a trusted source."
+  "Расширение не загружено. Проверьте файлы или переустановите из доверенного источника.": "Extension not loaded. Check files or reinstall from a trusted source.",
+  "Вкладка выгружена": "Tab suspended",
+  "Память": "Memory",
+  "Выгружать неактивные вкладки через 30 минут": "Suspend inactive tabs after 30 minutes",
+  "При возврате страница загрузится заново. Состояние сайта может быть потеряно.": "The page reloads when selected. Site state may be lost."
 }

@@ -140,6 +140,10 @@ function tabs(s, changed) {
     tab.setAttribute("aria-selected", String(t.id === s.active));
     tab.title = t.group ? t.group + " · " + t.title : t.title;
     if (changed && t.id === s.active) tab.classList.add("selected-now");
+    if (t.sleeping) {
+      tab.classList.add("sleeping");
+      tab.title += " · " + tr("Вкладка выгружена");
+    }
     tab.draggable = true;
     tab.ondragstart = (e) => {
       drag = t.id;
@@ -290,6 +294,7 @@ function render(s) {
         old.title !== tab.title ||
         old.url !== tab.url ||
         old.loading !== tab.loading ||
+        old.sleeping !== tab.sleeping ||
         old.page !== tab.page
       );
     });
@@ -749,6 +754,19 @@ function settings(grants, previous) {
       ),
     ),
   );
+  if (!state.incognito)
+    group(
+      tr("Память"),
+      setting(tr("Выгружать неактивные вкладки через 30 минут"), "sleepTabs"),
+      row(
+        el(
+          "small",
+          tr(
+            "При возврате страница загрузится заново. Состояние сайта может быть потеряно.",
+          ),
+        ),
+      ),
+    );
   group("HLS Connect", ...connectRows(setting));
   group(
     tr("Сертификаты и безопасность"),

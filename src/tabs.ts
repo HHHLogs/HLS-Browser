@@ -4,6 +4,7 @@ import {
   WebContentsView,
   type WebContents,
 } from "electron";
+import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
 import { connectionLabel } from "./security";
 import { zoomFor } from "./zoom";
@@ -35,6 +36,9 @@ type Tab = TabOptions & {
   error: string;
   view?: WebContentsView;
   firstPage?: Page;
+  sleeping?: boolean;
+  inactiveSince?: number;
+  safeGet?: string;
   opener?: number;
   resume?: { direction: "back" | "forward"; trail: Trail };
 };
@@ -45,6 +49,46 @@ type Closed = Omit<Tab, "view" | "error"> & {
 
 export class Tabs extends Workspace<Tab> {
   private seq = 0;
+  private checking = false;
+  async releaseIdle(now = Date.now()) {
+    if (
+      this.checking ||
+      !this.ctx.profile.settings.sleepTabs ||
+      this.ctx.incognito ||
+      this.ctx.downloads.summary.count
+    )
+      return;
+    const eligible = (t: Tab) =>
+      t !== this.active &&
+      !t.pinned &&
+      !t.error &&
+      t.inactiveSince !== undefined &&
+      now - t.inactiveSince >= inactiveMs &&
+      t.safeGet === t.url &&
+      !!t.view &&
+      !this.ctx.profile.grants[new URL(t.url).origin]?.length &&
+      eligiblePage(t.view.webContents, t.url);
+    const t = this.items.find(eligible);
+    const view = t?.view;
+    if (!t || !view) return;
+    this.checking = true;
+    try {
+      if (
+        (await idleDocument(view.webContents)) &&
+        this.ctx.profile.settings.sleepTabs &&
+        !this.ctx.downloads.summary.count &&
+        t.view === view &&
+        eligible(t)
+      ) {
+        this.dispose(t);
+        t.sleeping = true;
+        this.changed();
+      }
+    } finally {
+      if (t.view === view && t !== this.active) t.inactiveSince = Date.now();
+      this.checking = false;
+    }
+  }
   visible = true;
   matches(saved?: SavedSpace) {
     if (
@@ -214,7 +258,10 @@ export class Tabs extends Workspace<Tab> {
   select(t: Tab) {
     if (!t || !this.items.includes(t)) return;
     this.find(false);
+    if (this.active && this.active !== t)
+      this.active.inactiveSince = Date.now();
     this.active = t;
+    t.inactiveSince = undefined;
     if (!this.visible) {
       this.changed();
       return;
@@ -379,6 +426,8 @@ export class Tabs extends Workspace<Tab> {
     if (!web(url)) return;
     if (!t.url && !saved) t.firstPage = t.page;
     t.resume = undefined;
+    t.sleeping = false;
+    t.safeGet = undefined;
     if (t.view?.webContents.isCrashed()) this.dispose(t);
     if (!t.view) t.view = this.create(t);
     t.error = "";
@@ -390,40 +439,53 @@ export class Tabs extends Workspace<Tab> {
     const navigation = saved
       ? w.navigationHistory.restore(saved)
       : w.loadURL(url);
-    void navigation.catch((e) => {
-      if (t.view?.webContents !== w || w.isDestroyed() || t.url !== url) return;
-      // loadURL is our own GET. Never replay a form, redirect, history entry,
-      // or navigation initiated inside a page. did-fail-load may have fired first.
-      if (
-        !saved &&
-        this.ctx.profile.settings.autoRecover &&
-        this.visible &&
-        t === this.active
-      ) {
-        recovery.schedule(w.id, e.code, attempt, () => {
-          if (
-            this.visible &&
-            this.active === t &&
-            t.view?.webContents === w &&
-            !w.isDestroyed() &&
-            !w.isCrashed() &&
-            !w.isLoadingMainFrame() &&
-            t.error &&
-            t.url === url &&
-            this.ctx.profile.settings.autoRecover
-          )
-            this.load(t, url, undefined, attempt + 1);
-        });
-      }
-      if (t.error) return;
-      if (e.code === "ERR_ABORTED") {
-        if (web(w.getURL())) {
-          t.url = w.getURL();
-          t.title = pageTitle(t.url, w.getTitle());
-          this.changed();
-        } else if (!w.isLoading()) this.fail(t, "Загрузка остановлена");
-      } else this.fail(t, e.code || "Ошибка соединения");
-    });
+    void navigation.then(
+      () => {
+        if (
+          !saved &&
+          t.view?.webContents === w &&
+          !w.isDestroyed() &&
+          t.url === url &&
+          w.getURL() === url
+        )
+          t.safeGet = url;
+      },
+      (e) => {
+        if (t.view?.webContents !== w || w.isDestroyed() || t.url !== url)
+          return;
+        // loadURL is our own GET. Never replay a form, redirect, history entry,
+        // or navigation initiated inside a page. did-fail-load may have fired first.
+        if (
+          !saved &&
+          this.ctx.profile.settings.autoRecover &&
+          this.visible &&
+          t === this.active
+        ) {
+          recovery.schedule(w.id, e.code, attempt, () => {
+            if (
+              this.visible &&
+              this.active === t &&
+              t.view?.webContents === w &&
+              !w.isDestroyed() &&
+              !w.isCrashed() &&
+              !w.isLoadingMainFrame() &&
+              t.error &&
+              t.url === url &&
+              this.ctx.profile.settings.autoRecover
+            )
+              this.load(t, url, undefined, attempt + 1);
+          });
+        }
+        if (t.error) return;
+        if (e.code === "ERR_ABORTED") {
+          if (web(w.getURL())) {
+            t.url = w.getURL();
+            t.title = pageTitle(t.url, w.getTitle());
+            this.changed();
+          } else if (!w.isLoading()) this.fail(t, "Загрузка остановлена");
+        } else this.fail(t, e.code || "Ошибка соединения");
+      },
+    );
     if (this.visible && t === this.active) {
       this.layout();
       w.focus();
@@ -463,6 +525,7 @@ export class Tabs extends Workspace<Tab> {
     this.bind(w);
     this.ctx.network.metrics.bind(w);
     w.on("did-start-navigation", (e) => {
+      if (e.isMainFrame) t.safeGet = undefined;
       if (e.isMainFrame && !e.isSameDocument)
         this.ctx.network.recovery.cancel(w.id);
     });
@@ -627,7 +690,19 @@ export class Tabs extends Workspace<Tab> {
       zoom: Math.round((w?.zoomFactor || 1) * 100),
       finding: this.finding,
       tabs: this.items.map(
-        ({ id, page, url, title, error, view, group, pinned, muted }) => ({
+        ({
+          id,
+          page,
+          url,
+          title,
+          error,
+          view,
+          group,
+          pinned,
+          muted,
+          sleeping,
+        }) => ({
+          sleeping,
           group,
           pinned,
           muted,

@@ -450,6 +450,17 @@ export class Browser {
     const ctx = base;
     this.standard = this.createTabs(ctx, false);
     this.tabs = this.standard;
+    if (!ctx.incognito) {
+      const timer = setInterval(
+        () =>
+          void this.standard
+            .releaseIdle()
+            .catch(() => console.warn("Tab suspension failed")),
+        60000,
+      );
+      timer.unref();
+      win.once("closed", () => clearInterval(timer));
+    }
     if (!ctx.incognito && ctx.profile.welcomeStep !== null && !wizard)
       wizard = this;
     windows.add(this);

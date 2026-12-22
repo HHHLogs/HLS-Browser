@@ -28,6 +28,7 @@ export const defaults = {
   language: "ru" as Language,
   theme: "dark" as "dark" | "light",
   saveHistory: true,
+  sleepTabs: false,
   checkUpdates: true,
   suggest: true,
   bookmarkBar: false,
@@ -103,6 +104,7 @@ export function change(settings: Settings, key: string, value: unknown) {
     (key === "secureDns" ||
       key === "autoRecover" ||
       key === "saveHistory" ||
+      key === "sleepTabs" ||
       key === "checkUpdates" ||
       key === "home" ||
       key === "suggest" ||
