@@ -351,6 +351,9 @@
   & .drawer-content {
     left: 0;
   }
+  & .drawer-close {
+    position: absolute;
+  }
   & :is(#popup, dialog, #hls-tip, .card, .home-card) {
     background-color: var(--panel);
     border-color: #227b48;

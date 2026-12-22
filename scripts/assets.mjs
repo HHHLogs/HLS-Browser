@@ -75,7 +75,7 @@ const bundled = (name) => ["landscape", "morning"].includes(name);
 const wallpaper = (name) =>
   bundled(name) ? "ui/" + name + ".png" : "assets/wallpapers/" + name + ".png";
 const drawn = await fresh(
-  output + "/.pictures",
+  "node_modules/.hls-pictures",
   [
     "scripts/assets.mjs",
     "scripts/pixel-assets.mjs",
