@@ -190,3 +190,48 @@ test("Local Russian to English model and language hints", async () => {
   const result = await translator.translate(["Доброе утро."], "ru", "en");
   assert.match(result[0], /morning/i);
 });
+
+test("Full sleep is opt-in and persists independently from Smart Sleep", async (t) => {
+  const { Profile } = require("../dist/settings");
+  const dir = await mkdtemp(path.join(require("node:os").tmpdir(), "sleep-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "profile.json");
+  const a = new Profile(file);
+  assert.equal(a.settings.deepSleepAll, false);
+  change(a.settings, "deepSleepAll", "true");
+  assert.equal(a.settings.deepSleepAll, false);
+  change(a.settings, "deepSleepAll", true);
+  change(a.settings, "smartSleep", false);
+  await a.flush();
+  const b = new Profile(file);
+  await b.load();
+  assert.equal(b.settings.deepSleepAll, true);
+  assert.equal(b.settings.smartSleep, false);
+});
+test("Full sleep rolls back all windows on partial freeze", async () => {
+  let resumed = 0;
+  const phases = [],
+    flags = [];
+  const windows = [true, false].map((ok) => ({
+    blocked: () => false,
+    protected: async () => true,
+    prepare: async (full) => flags.push(full),
+    fullyFrozen: () => ok,
+    instant: () => true,
+    sleepPhase: (p) => phases.push(p),
+    resume: async () => {
+      resumed++;
+    },
+  }));
+  const controller = new DeepSleepController(
+    () => windows,
+    () => {},
+  );
+  await controller.enter(async () => false, true);
+  assert.deepEqual(flags, []);
+  assert.equal(await controller.enter(async () => true, true), false);
+  assert.deepEqual(flags, [true, true]);
+  assert.equal(resumed, 2);
+  assert.deepEqual(phases, ["Awake", "Awake"]);
+  assert(!controller.active);
+});

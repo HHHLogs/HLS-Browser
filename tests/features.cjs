@@ -311,6 +311,30 @@ async function run() {
   await click("#confirm .primary");
   await wait("protected", '$("#deep")?.dataset.phase==="Sleeping"');
   assert(!tabs.active.sleep.frozen);
+  await wake();
+  await send("settings");
+  await wait("full sleep preference", '!!$("#setting-deepSleepAll")');
+  assert.equal(await ui('$("#setting-deepSleepAll").checked'), false);
+  await click("#setting-deepSleepAll");
+  await wait("enabled", "state.settings.deepSleepAll");
+  await send("close");
+  await wait("first active", "current.id===" + first);
+  await js('document.querySelector("input").value="draft"');
+  await send("setting", "sleepExcept", "127.0.0.1");
+  await send("new");
+  await go(base + "/active");
+  const media = tabs.current;
+  await media.executeJavaScript(
+    `window.video=document.body.appendChild(document.createElement("video"));video.muted=true;window.canvas=document.createElement("canvas");video.srcObject=canvas.captureStream(2);canvas.getContext("2d").fillRect(0,0,20,20);video.play()`,
+  );
+  await send("deepSleep");
+  await wait(
+    "full warning",
+    '!!$("#confirm[open]")&&$("#confirm").textContent.includes("Звонки")',
+  );
+  await click("#confirm .primary");
+  await wait("full deep", '$("#deep")?.dataset.phase==="Sleeping"');
+  assert.equal(tabs.items.filter((t) => t.sleep?.frozen).length, 2);
   download.end("def");
   await until(
     "complete",
@@ -321,7 +345,17 @@ async function run() {
     "Adef",
   );
   await wake();
-  console.log("PASS active download continued through sleep");
+  await until("media resumed", () => media.executeJavaScript("!video.paused"));
+  assert.equal(await js('document.querySelector("input").value'), "draft");
+  assert.equal(await js("window.freezes"), 2);
+  await js('document.querySelector("input").value=""');
+  await send("close");
+  await wait("restore first", "current.id===" + first);
+  await send("setting", "sleepExcept", "");
+  await send("setting", "deepSleepAll", false);
+  console.log(
+    "PASS full sleep with draft, exception, media, download and resume",
+  );
   await send("new");
   await go(base + "/second");
   const second = tabs.active.id;

@@ -41,6 +41,7 @@ export const defaults = {
   adblock: true,
   blockTrackers: true,
   smartSleep: true,
+  deepSleepAll: false,
   sleepMinutes: 15,
   sleepExcept: "",
   translationTarget: "ru",
@@ -150,6 +151,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "compact" ||
       key === "collapsed" ||
       key === "smartSleep" ||
+      key === "deepSleepAll" ||
       key === "blockTrackers" ||
       key === "adblock" ||
       key === "turboMode" ||

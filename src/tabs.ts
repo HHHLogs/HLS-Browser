@@ -72,7 +72,7 @@ export class Tabs extends Workspace<Tab> {
       !tab.error;
     return sleep.freeze(false, eligible);
   }
-  async prepare() {
+  async prepare(all = false) {
     this.deep = true;
     this.covered = true;
     this.layout();
@@ -81,7 +81,7 @@ export class Tabs extends Workspace<Tab> {
         tab.translation?.pause();
         const sleep = tab.sleep;
         if (sleep && !sleep.frozen && !tab.error)
-          await sleep.freeze(true, () => this.deep && tab.sleep === sleep);
+          await sleep.freeze(true, () => this.deep && tab.sleep === sleep, all);
       }),
     );
   }

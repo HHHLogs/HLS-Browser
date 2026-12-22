@@ -115,7 +115,25 @@ export class TabSleep {
     if (!this.w.isDestroyed() && this.w.debugger.isAttached())
       this.w.debugger.detach();
   }
-  freeze(deep: boolean, eligible: () => boolean) {
+  private pausedMedia = false;
+  private async media(pause: boolean) {
+    if (!pause && !this.pausedMedia) return;
+    this.pausedMedia = pause;
+    const code = pause
+      ? `(()=>{
+      const media=[...document.querySelectorAll("video,audio")].filter(m=>!m.paused&&!m.ended);
+      globalThis.sleepMedia=media;
+      for(const m of media)m.pause();
+    })()`
+      : `(()=>{
+      const media=globalThis.sleepMedia||[];
+      delete globalThis.sleepMedia;
+      for(const m of media)if(m.isConnected&&m.paused&&!m.ended)m.play().catch(()=>{});
+    })()`;
+    await bounded(this.w.executeJavaScriptInIsolatedWorld(1016, [{ code }]));
+  }
+  freeze(deep: boolean, eligible: () => boolean, all = false) {
+    const force = deep && all;
     if (this.flight) return this.flight;
     if (this.frozen) return Promise.resolve(true);
     const ticket = ++this.ticket;
@@ -123,14 +141,28 @@ export class TabSleep {
       try {
         if (
           !eligible() ||
-          (await this.protected()) ||
+          (!force && (await this.protected())) ||
           ticket !== this.ticket ||
           !eligible() ||
-          this.blocked()
+          (!force && this.blocked())
         )
           return false;
+        if (force) {
+          if (
+            this.w.isDestroyed() ||
+            this.w.isCrashed() ||
+            this.w.debugger.isAttached()
+          )
+            return false;
+          await this.media(true);
+          if (ticket !== this.ticket || !eligible()) return false;
+        }
         await this.state("frozen");
-        if (ticket !== this.ticket || !eligible() || this.blocked()) {
+        if (
+          ticket !== this.ticket ||
+          !eligible() ||
+          (!force && this.blocked())
+        ) {
           await this.state("active");
           this.detach();
           return false;
@@ -146,6 +178,7 @@ export class TabSleep {
         }
         return false;
       } finally {
+        if (force && !this.frozen) await this.media(false).catch(() => {});
         this.since = Date.now();
       }
     })().finally(() => {
@@ -173,6 +206,7 @@ export class TabSleep {
     this.frozen = false;
     this.deep = false;
     this.detach();
+    await this.media(false).catch(() => {});
     this.notify();
   }
 }
@@ -181,7 +215,8 @@ export type Phase = "Awake" | "FallingAsleep" | "Sleeping" | "WakingUp";
 export interface SleepWindow {
   blocked(): boolean;
   protected(): Promise<boolean>;
-  prepare(): Promise<void>;
+  prepare(all: boolean): Promise<void>;
+  fullyFrozen(): boolean;
   sleepPhase(phase: Phase): void;
   resume(): Promise<void>;
   instant(): boolean;
@@ -200,7 +235,7 @@ export class DeepSleepController {
   get active() {
     return this.phase !== "Awake";
   }
-  async enter(confirm: () => Promise<boolean>) {
+  async enter(confirm: () => Promise<boolean>, full = false) {
     if (this.active || this.checking) return;
     this.checking = true;
     try {
@@ -216,7 +251,14 @@ export class DeepSleepController {
       if (all.some((w) => !this.windows().includes(w))) return;
       this.phase = "FallingAsleep";
       this.suspend(true);
-      await Promise.all(all.map((w) => w.prepare()));
+      const results = await Promise.allSettled(all.map((w) => w.prepare(full)));
+      if (
+        results.some((r) => r.status === "rejected") ||
+        (full && all.some((w) => !w.fullyFrozen()))
+      ) {
+        await this.finish();
+        return false;
+      }
       if (this.phase === "FallingAsleep") this.broadcast("FallingAsleep", 1100);
     } catch {
       if (this.active) await this.finish();
