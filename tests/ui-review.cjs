@@ -347,7 +347,11 @@ async function run() {
   const site = guest();
   await site.executeJavaScript("window.marker=73");
   const layerOpen = async () => {
-    await until("menu layer", () => menu()?.getVisible());
+    // While it loads, the layer is one transparent pixel, see src/layer.ts.
+    await until(
+      "menu layer",
+      () => menu()?.getVisible() && menu().getBounds().width > 1,
+    );
     const v = menu(),
       box = v.getBounds(),
       [a, b] = win.getContentSize();

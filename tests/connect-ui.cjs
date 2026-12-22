@@ -431,10 +431,12 @@ async function run() {
       const stats=globalThis.hlsPlayback();
       globalThis.hlsStop(); v.pause();v.remove(); URL.revokeObjectURL(url);
       return {...stats,detached:!globalThis.hlsPlayback};
-    })()
+    })().catch(e=>({failed:e.name+": "+e.message+", "+document.visibilityState}))
   `,
     },
   ]);
+  // A DOM error loses its text on the way here, so the page names it itself.
+  assert.equal(decoded.failed, undefined);
   assert.equal(decoded.width, 320);
   assert.equal(decoded.height, 180);
   assert(

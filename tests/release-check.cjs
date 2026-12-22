@@ -1,11 +1,14 @@
 // Checks the packaged program itself, not the sources. Works in a throwaway
 // profile: node tests/release-check.cjs
 const { spawn, spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { once } = require("node:events");
 const { createServer } = require("node:http");
 const { connect } = require("node:net");
 const { join, resolve } = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const { DatabaseSync } = require("node:sqlite");
+const { Worker } = require("node:worker_threads");
 const fs = require("node:fs");
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -84,9 +87,52 @@ test("the package carries only the program", async () => {
       f,
     ),
   );
-  assert.deepEqual(extra, []);
+  // The translator thread is a part of the program, every other .cjs is a test.
+  const translator = "/dist/lingua/worker.cjs";
+  assert.deepEqual(extra, [translator]);
+  assert.deepEqual(
+    fs.readFileSync(join(dir, "resources/app.asar.unpacked", translator)),
+    fs.readFileSync(resolve(__dirname, ".." + translator)),
+  );
   assert.ok(files.some((f) => /^\/dist\/shield\/.*NOTICE/i.test(f)));
   assert.ok(!fs.existsSync(join(dir, "resources/default_app.asar")));
+});
+test("the package translates with its own models", async (t) => {
+  // Threads start from real files, so this folder lies next to the archive.
+  const lingua = join(dir, "resources/app.asar.unpacked/dist/lingua");
+  const model = {};
+  for (const pair of ["en-ru", "ru-en"]) {
+    const manifest = JSON.parse(
+      fs.readFileSync(join(lingua, pair + "-manifest.json"), "utf8"),
+    );
+    for (const key of ["model", "lex", "vocab"]) {
+      const bytes = fs.readFileSync(join(lingua, pair + "." + key));
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      assert.equal(hash, manifest.files[key].sha256, pair + "." + key);
+      if (pair === "en-ru") model[key] = bytes;
+    }
+  }
+  const worker = new Worker(join(lingua, "worker.cjs"));
+  t.after(() => worker.terminate());
+  const call = async (id, name, ...args) => {
+    worker.postMessage({ id, name, args });
+    const [answer] = await once(worker, "message");
+    assert.equal(answer.id, id);
+    assert.equal(answer.error, undefined);
+    return answer.result;
+  };
+  const pair = { from: "en", to: "ru" };
+  await call(1, "initialize", { cacheSize: 0 });
+  await call(2, "loadTranslationModel", pair, {
+    model: model.model,
+    shortlist: model.lex,
+    vocabs: [model.vocab],
+  });
+  const [{ target }] = await call(3, "translate", {
+    models: [pair],
+    texts: [{ text: "Good morning", html: false }],
+  });
+  assert.match(target.text, /[а-я]{3}/i);
 });
 test("the program is locked against misuse", async () => {
   const { getCurrentFuseWire, FuseV1Options } = await import("@electron/fuses");
