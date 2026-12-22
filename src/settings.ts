@@ -4,10 +4,10 @@ import { validRecord, type Installed } from "./extensions";
 import type { SavedSpace } from "./tabs";
 import { defaultHome, changeHome } from "./home";
 import { nightDefaults, readNightSetting } from "./night";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import * as clean from "./profile-data";
 import { engines, web } from "./navigation";
 import { pageTitle, type Link } from "./library";
-import { active, type Transfer } from "./transfer";
+import { type Transfer } from "./transfer";
 export type Language = "ru" | "en";
 export function systemLanguage(locale: string): Language {
   return /^ru(?:[-_]|$)/i.test(locale) ? "ru" : "en";
@@ -147,60 +147,52 @@ export class Profile {
   private pending = Promise.resolve();
   private timer?: NodeJS.Timeout;
   constructor(private file?: string) {}
+  recovered = false;
   async load() {
     if (!this.file) return;
-    try {
-      const data = JSON.parse(await readFile(this.file, "utf8"));
-      if (Array.isArray(data.addons))
-        this.addons = data.addons.filter(validRecord);
-      // A profile created before Welcome belongs to a returning user.
-      this.welcomeStep =
-        Number.isInteger(data.welcomeStep) &&
-        data.welcomeStep >= 0 &&
-        data.welcomeStep <= 6
-          ? data.welcomeStep
-          : null;
-      for (const [k, v] of Object.entries(data.settings))
-        change(this.settings, k, v);
-      if (typeof data.settings.directory === "string")
-        this.settings.directory = data.settings.directory;
-      for (const k of ["history", "bookmarks", "shortcuts"] as const)
-        this[k] = data[k].filter((l: Link) => web(l.url));
-      for (const link of this.history)
-        link.title = pageTitle(link.url, link.title);
-      for (const [key, value] of Object.entries(data.studio || {}))
-        changeHome(this.studio, key, value);
-      this.icons = data.icons || {};
-      // Migrate older snapshots without resurrecting their persistent Pixel space.
-      this.windows = (data.windows ?? []).map(
-        ({ urls, index, options }: SavedSpace) => ({
-          urls,
-          index,
-          ...(options ? { options } : {}),
-        }),
-      );
-      this.grants = data.grants;
-      for (const [origin, percent] of Object.entries(data.siteZoom ?? {}).slice(
-        -300,
-      )) {
-        if (
-          web(origin) &&
-          origin === new URL(origin).origin &&
-          typeof percent === "number" &&
-          Number.isInteger(percent) &&
-          percent >= 50 &&
-          percent <= 300
-        )
-          this.siteZoom[origin] = percent;
-      }
-      this.transfers = data.transfers.map((t: Transfer) => ({
-        ...t,
-        speed: undefined,
-        status: active(t) ? "interrupted" : t.status,
-      }));
-    } catch (e: any) {
-      if (e.code !== "ENOENT") throw e;
+    const { data, recovered } = await clean.loadSnapshot(this.file);
+    this.recovered = recovered;
+    if (!data) return;
+    if (Array.isArray(data.addons))
+      this.addons = data.addons.filter(validRecord);
+    // A profile created before Welcome belongs to a returning user.
+    this.welcomeStep =
+      typeof data.welcomeStep === "number" &&
+      Number.isInteger(data.welcomeStep) &&
+      data.welcomeStep >= 0 &&
+      data.welcomeStep <= 6
+        ? data.welcomeStep
+        : null;
+    for (const [k, v] of Object.entries(data.settings))
+      change(this.settings, k, v);
+    if (typeof data.settings.directory === "string")
+      this.settings.directory = data.settings.directory;
+    for (const k of ["history", "bookmarks", "shortcuts"] as const)
+      if (Array.isArray(data[k])) this[k] = clean.links(data[k]);
+    this.history = this.history.slice(0, 2000);
+    for (const link of this.history)
+      link.title = pageTitle(link.url, link.title);
+    for (const [key, value] of Object.entries(data.studio || {}))
+      changeHome(this.studio, key, value);
+    this.icons = clean.icons(data.icons);
+    this.windows = this.settings.restore
+      ? sessionSnapshot(clean.windows(data.windows), this.settings.saveHistory)
+      : [];
+    this.grants = clean.grants(data.grants);
+    for (const [origin, percent] of Object.entries(data.siteZoom ?? {}).slice(
+      -300,
+    )) {
+      if (
+        web(origin) &&
+        origin === new URL(origin).origin &&
+        typeof percent === "number" &&
+        Number.isInteger(percent) &&
+        percent >= 50 &&
+        percent <= 300
+      )
+        this.siteZoom[origin] = percent;
     }
+    this.transfers = clean.transfers(data.transfers);
   }
   schedule() {
     if (this.file && !this.timer)
@@ -222,7 +214,7 @@ export class Profile {
         transfers,
         windows,
       } = this;
-      const data = JSON.stringify({
+      const data = {
         welcomeStep: this.welcomeStep,
         addons: this.addons,
         siteZoom: this.siteZoom,
@@ -237,11 +229,8 @@ export class Profile {
         windows: settings.restore
           ? sessionSnapshot(windows, settings.saveHistory)
           : [],
-      });
-      const writing = this.pending.then(async () => {
-        await writeFile(file + ".tmp", data, { mode: 0o600 });
-        await rename(file + ".tmp", file);
-      });
+      };
+      const writing = this.pending.then(() => clean.saveSnapshot(file, data));
       this.pending = writing.catch((e) => {
         console.error("Profile save failed", e);
       });

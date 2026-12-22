@@ -118,6 +118,13 @@ export async function launch() {
     app.getPreferredSystemLanguages()[0] || app.getLocale(),
   );
   await profile.load();
+  if (profile.recovered)
+    void dialog.showMessageBox({
+      type: "warning",
+      message: profile.translate(
+        "Профиль повреждён. Проверьте восстановленные настройки и разрешения сайтов.",
+      ),
+    });
   // Must precede updates, extension startup and session restore. No fallback
   // to the default "automatic" policy if a strict configuration is rejected.
   app.configureHostResolver(resolverOptions(profile.settings));

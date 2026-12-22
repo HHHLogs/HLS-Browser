@@ -445,5 +445,6 @@
   "Сертификаты и безопасность": "Certificates and security",
   "Проверить в Windows": "Check Windows stores",
   "Инструкция на Госуслугах": "Instructions on Gosuslugi",
-  "Адреса открытых вкладок сохраняются отдельно. При отключённой истории адреса с параметрами или фрагментом не восстанавливаются.": "Open tab addresses are saved separately. When history is off, URLs with queries or fragments are not restored."
+  "Адреса открытых вкладок сохраняются отдельно. При отключённой истории адреса с параметрами или фрагментом не восстанавливаются.": "Open tab addresses are saved separately. When history is off, URLs with queries or fragments are not restored.",
+  "Профиль повреждён. Проверьте восстановленные настройки и разрешения сайтов.": "Profile damaged. Review recovered settings and site permissions."
 }
