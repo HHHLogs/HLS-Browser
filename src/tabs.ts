@@ -7,7 +7,7 @@ import {
 import { restorable } from "./privacy";
 import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
-import { connectionLabel } from "./security";
+import { connectionLabel, explain } from "./security";
 import { dangerous } from "./shield";
 import { webRtcPolicy } from "./startup-policy";
 import { guardPopups } from "./user-gesture";
@@ -694,7 +694,9 @@ export class Tabs extends Workspace<Tab> {
         t,
         code === -20 && dangerous(url)
           ? "Сайт находится в списке мошеннических или вредоносных"
-          : reason || String(code),
+          : this.ctx.refused.has(URL.parse(url)?.hostname ?? "")
+            ? "Защищённый сайт ответил чужим сертификатом. Соединение остановлено."
+            : reason || String(code),
       );
     });
     w.on("render-process-gone", (_, d) => {
@@ -757,6 +759,7 @@ export class Tabs extends Workspace<Tab> {
           url,
           title: url ? title : this.ctx.profile.translate(pages[page]),
           error: this.ctx.profile.translate(error),
+          explain: this.ctx.profile.translate(explain(error)),
           danger: !!error && dangerous(url),
           connection: this.ctx.profile.translate(
             connectionLabel(
@@ -764,6 +767,7 @@ export class Tabs extends Workspace<Tab> {
               error,
               !!view?.webContents.isLoadingMainFrame(),
               !!view && view.webContents.getURL() === url,
+              this.ctx.trust.seen(URL.parse(url)?.hostname ?? ""),
             ),
           ),
           loading: view?.webContents.isLoadingMainFrame(),

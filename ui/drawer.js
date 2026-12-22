@@ -16,7 +16,8 @@ function createDrawer(send) {
     frame,
     last,
     origin = 100,
-    lastWidth = 0;
+    lastWidth = 0,
+    shownPage = "";
   for (const b of controls) {
     b.dataset.panel =
       b.id === "overview"
@@ -162,7 +163,10 @@ function createDrawer(send) {
       host.dataset.open = key;
       host.classList.toggle(
         "studio",
-        key === "studio" || key === "themes" || key === "connect",
+        key === "studio" ||
+          key === "themes" ||
+          key === "connect" ||
+          key === "security",
       );
       bounds();
       updateOrigin();
@@ -174,15 +178,17 @@ function createDrawer(send) {
           ? settings(data.items, changed ? null : body)
           : key === "connect"
             ? connectPanel()
-            : key === "themes"
-              ? themeControls()
-              : key === "studio"
-                ? studioControls()
-                : key === "extensions"
-                  ? extensions()
-                  : key === "overview"
-                    ? overview()
-                    : library(key, data.items, changed ? null : body);
+            : key === "security"
+              ? securityPanel()
+              : key === "themes"
+                ? themeControls()
+                : key === "studio"
+                  ? studioControls()
+                  : key === "extensions"
+                    ? extensions()
+                    : key === "overview"
+                      ? overview()
+                      : library(key, data.items, changed ? null : body);
       body.replaceChildren(section);
       if (!changed && filter && section.querySelector(".filter")) {
         const input = section.querySelector(".filter");
@@ -288,9 +294,21 @@ function createDrawer(send) {
     },
     render,
     select,
+    security() {
+      if (key !== "security") return;
+      const scroll = body.scrollTop;
+      body.replaceChildren(securityPanel());
+      body.scrollTop = scroll;
+    },
     sync(s) {
       if (key === "overview") body.replaceChildren(overview());
       if (key === "settings") syncNightSettings(s.settings, body);
+      // The open panel follows the active page.
+      const page = s.tabs.find((t) => t.id === s.active);
+      const now = [page?.id, page?.url, page?.error, page?.loading].join(" ");
+      if (key === "security" && now !== shownPage && !page?.loading)
+        send("securityRefresh");
+      shownPage = now;
     },
   };
 }

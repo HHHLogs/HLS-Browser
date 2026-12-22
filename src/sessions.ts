@@ -5,6 +5,7 @@ import { Downloads } from "./downloads";
 import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
 import { Shield } from "./shield";
+import { TrustGuard, type TrustEvent } from "./trust-guard";
 import { installShield, type Stopped } from "./session-shield";
 import type { GestureLog } from "./user-gesture";
 
@@ -27,6 +28,10 @@ export class Context {
   >();
   gestures = new WeakMap<Electron.WebContents, GestureLog>();
   readonly shield = new Shield();
+  readonly trust: TrustGuard;
+  // Protected sites that answered with a foreign certificate.
+  readonly refused = new Set<string>();
+  onTrust: (event: TrustEvent) => void = () => {};
   private unshield: () => void;
   // Tells a tab what was stopped on its page.
   stopped = new WeakMap<
@@ -72,10 +77,18 @@ export class Context {
             allowed(profile.grants, d.requestingUrl, p, wc.getURL())),
       );
     });
+    this.trust = new TrustGuard(profile.guarded, (event) => {
+      if (event.kind === "blocked") this.refused.add(event.host);
+      this.onTrust(event);
+    });
+    s.setCertificateVerifyProc((request, answer) =>
+      answer(this.trust.check(request)),
+    );
     this.unshield = installShield(
       s,
       profile,
       this.shield,
+      this.trust,
       (page, reason, url) => page && this.stopped.get(page)?.(reason, url),
     );
     this.network = new NetworkEngine(s, () => {
@@ -95,6 +108,8 @@ export class Context {
       this.downloads.dispose();
       this.session.removeAllListeners("will-download");
       this.unshield();
+      this.session.setCertificateVerifyProc(null);
+      this.trust.forget();
       this.session.setPermissionRequestHandler((_w, _p, cb) => cb(false));
       this.session.setPermissionCheckHandler(() => false);
       this.listeners.clear();

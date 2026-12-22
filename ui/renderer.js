@@ -402,8 +402,16 @@ function render(s) {
       const section = el("section");
       section.append(
         el("h1", tr("Не удалось открыть страницу")),
-        el("p", t.error),
+        ...(t.explain ? [el("p", t.explain)] : []),
+        el("p", t.error, t.explain ? "muted" : undefined),
         button(tr("Повторить"), () => send("reload"), "primary"),
+        ...(/ERR_CERT_/.test(t.error)
+          ? [
+              button(tr("Открыть центр безопасности"), () =>
+                send("authorities"),
+              ),
+            ]
+          : []),
       );
       if (t.danger)
         section.append(
@@ -781,8 +789,8 @@ function settings(grants, previous) {
   group(
     tr("Сертификаты и безопасность"),
     row(
-      el("span", tr("Сертификаты Минцифры")),
-      button(tr("Проверить в Windows"), () => send("authorities")),
+      el("span", tr("Соединение, защита сайта и сертификаты Windows")),
+      button(tr("Открыть центр безопасности"), () => send("authorities")),
     ),
     row(
       button(tr("Инструкция на Госуслугах"), () =>
@@ -1010,6 +1018,10 @@ listen((topic, data) => {
   }
   if (topic === "state") render(data);
   if (topic === "panelData") drawer.render(data);
+  if (topic === "security") {
+    securityReport = data;
+    drawer.security();
+  }
   if (topic === "dialog") hlsDialog(data);
   if (topic === "nightMenu") {
     if (state.pixel) {

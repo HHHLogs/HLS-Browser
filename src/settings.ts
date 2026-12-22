@@ -3,6 +3,7 @@ import { sessionSnapshot, restorable } from "./privacy";
 import { connectDefaults, providers, type Provider } from "./connect";
 import { validRecord, type Installed } from "./extensions";
 import type { SavedSpace } from "./tabs";
+import type { Guarded } from "./trust-guard";
 import { defaultHome, changeHome } from "./home";
 import { nightDefaults, readNightSetting } from "./night";
 import * as clean from "./profile-data";
@@ -150,6 +151,8 @@ export class Profile {
   transfers: Transfer[] = [];
   grants: Record<string, string[]> = {};
   siteZoom: Record<string, number> = {};
+  // Sites the user asked to protect from a replaced certificate.
+  guarded: Guarded = {};
   windows: SavedSpace[] = [];
   private readonly storage = new Storage();
   private dirty = new Set<string>();
@@ -190,6 +193,7 @@ export class Profile {
       ? sessionSnapshot(clean.windows(data.windows), this.settings.saveHistory)
       : [];
     this.grants = clean.grants(data.grants);
+    Object.assign(this.guarded, clean.guarded(data.guarded));
     for (const [origin, percent] of Object.entries(data.siteZoom ?? {}).slice(
       -300,
     )) {

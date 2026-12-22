@@ -3,6 +3,7 @@ import { web } from "./navigation";
 import { exemptions, permissions } from "./permissions";
 import { pageTitle, type Link } from "./library";
 import type { SavedSpace } from "./tabs";
+import type { Guarded } from "./trust-guard";
 import type { Transfer } from "./transfer";
 
 export function record(value: unknown): value is Record<string, unknown> {
@@ -88,6 +89,22 @@ export function grants(input: unknown) {
         if (picked.length) result[origin] = picked;
       }
     }
+  return result;
+}
+export function guarded(input: unknown): Guarded {
+  const result: Guarded = {};
+  for (const [host, entry] of Object.entries(record(input) ? input : {})) {
+    if (!record(entry) || typeof entry.root !== "string") continue;
+    if (URL.parse("https://" + host)?.hostname !== host) continue;
+    result[host] = {
+      root: entry.root.slice(0, 200),
+      since: typeof entry.since === "number" ? entry.since : 0,
+      ...(typeof entry.local === "string" &&
+      /^([\dA-F]{2}:){31}[\dA-F]{2}$/.test(entry.local)
+        ? { local: entry.local }
+        : {}),
+    };
+  }
   return result;
 }
 export function icons(input: unknown): Record<string, string> {

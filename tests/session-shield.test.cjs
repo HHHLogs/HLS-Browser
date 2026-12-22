@@ -32,8 +32,16 @@ function setup({ grants = {}, settings = {}, proxy = "DIRECT", address } = {}) {
     },
   };
   const shield = new Shield();
-  const dispose = installShield(session, profile, shield, (page, reason, url) =>
-    reports.push([page, reason, url]),
+  const trust = {
+    httpsOnly: (url) =>
+      url.startsWith("http://bank.example/") ? "https" + url.slice(4) : "",
+  };
+  const dispose = installShield(
+    session,
+    profile,
+    shield,
+    trust,
+    (page, reason, url) => reports.push([page, reason, url]),
   );
   const page = {
     isDestroyed: () => false,
@@ -119,6 +127,18 @@ test("tracking marks are removed only from opened pages", async () => {
   );
   const off = setup({ settings: { blockTrackers: false } });
   assert.deepEqual(await off.ask("onBeforeRequest", link, main), {});
+});
+test("a protected site is opened only over HTTPS", async () => {
+  const { ask } = setup();
+  const main = { resourceType: "mainFrame" };
+  assert.deepEqual(
+    await ask("onBeforeRequest", "http://bank.example/in?utm_source=x", main),
+    { redirectURL: "https://bank.example/in?utm_source=x" },
+  );
+  assert.deepEqual(
+    await ask("onBeforeRequest", "https://bank.example/", main),
+    {},
+  );
 });
 test("cookie rules reach both directions; a closed tab does not break them", async () => {
   const { ask, page } = setup();

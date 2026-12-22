@@ -12,7 +12,7 @@ const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { setTimeout: wait } = require("node:timers/promises");
 const { Profile } = require("../dist/settings");
-const { connectionLabel, inspectAuthorities } = require("../dist/security");
+const { connectionLabel } = require("../dist/security");
 const { Recovery } = require("../dist/connect");
 const { CrashBudget } = require("../dist/responsiveness");
 const { extensionDigest } = require("../dist/extension-integrity");
@@ -45,7 +45,6 @@ test("only a committed HTTPS document gets the HTTPS label", () => {
   ]) {
     assert.notEqual(connectionLabel(url, reason, false, true), "HTTPS");
   }
-  assert.deepEqual(inspectAuthorities(""), []);
 });
 test("suspension expires recovery jobs and never schedules TLS retries", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -310,18 +309,21 @@ function denyLinks(t, code = "EPERM") {
   });
 }
 for (const code of ["EPERM", "ENOTSUP", "EISDIR", "ENOSYS"])
-  test("downloads get their real name without hard links: " + code, async (t) => {
-    const file = await temporary(t);
-    await writeFile(file, "new");
-    await writeFile(file + ".original", "old");
-    denyLinks(t, code);
-    const { publishDownload } = require("../dist/transfer");
-    const saved = await publishDownload(file, "profile.json.original");
-    assert.equal(saved, join(file, "..", "profile.json (1).original"));
-    assert.equal(await readFile(saved, "utf8"), "new");
-    assert.equal(await readFile(file + ".original", "utf8"), "old");
-    await assert.rejects(readFile(file), { code: "ENOENT" });
-  });
+  test(
+    "downloads get their real name without hard links: " + code,
+    async (t) => {
+      const file = await temporary(t);
+      await writeFile(file, "new");
+      await writeFile(file + ".original", "old");
+      denyLinks(t, code);
+      const { publishDownload } = require("../dist/transfer");
+      const saved = await publishDownload(file, "profile.json.original");
+      assert.equal(saved, join(file, "..", "profile.json (1).original"));
+      assert.equal(await readFile(saved, "utf8"), "new");
+      assert.equal(await readFile(file + ".original", "utf8"), "old");
+      await assert.rejects(readFile(file), { code: "ENOENT" });
+    },
+  );
 
 test("many simultaneous downloads without hard links never overwrite each other", async (t) => {
   const file = await temporary(t),

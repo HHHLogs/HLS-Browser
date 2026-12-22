@@ -49,6 +49,7 @@ Object.assign(app, {
 function partition() {
   return Object.assign(new EventEmitter(), {
     setPermissionRequestHandler: nothing,
+    setCertificateVerifyProc: nothing,
     setPermissionCheckHandler: nothing,
     setDevicePermissionHandler: nothing,
     setDownloadPath: nothing,

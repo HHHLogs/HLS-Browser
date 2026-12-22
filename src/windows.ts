@@ -1,8 +1,9 @@
-import {
-  installCertificatePolicy,
-  showAuthorities,
-  showPageCertificate,
-} from "./certificates";
+import { installCertificatePolicy } from "./certificates";
+import { readTransport, siteReport, storeReport } from "./security-center";
+import { explain } from "./security";
+import { RootWatch } from "./root-watch";
+import { readRoots } from "./windows-roots";
+import type { TrustEvent } from "./trust-guard";
 import { CrashBudget, watchRenderer } from "./responsiveness";
 import { BrowserMenus } from "./menus";
 import {
@@ -56,6 +57,7 @@ import {
 import { NightModeController, nightDefaults } from "./night";
 let addons: ExtensionManager;
 let night: NightModeController;
+let roots: RootWatch | undefined;
 let updater: Updates | undefined;
 let softwareGraphics = false;
 const windows = new Set<Browser>();
@@ -84,7 +86,27 @@ function privateContext(source: Profile) {
     turbo: false,
     ask: true,
   };
-  return new Context(profile, true);
+  // Protection chosen for a site holds in private windows too.
+  Object.assign(profile.guarded, source.guarded);
+  const context = new Context(profile, true);
+  context.onTrust = (event) => announceTrust(context, event);
+  return context;
+}
+function announceTrust(ctx: Context, event: TrustEvent) {
+  const tr = (text: string) => ctx.profile.translate(text);
+  const text =
+    event.kind === "local"
+      ? tr(
+          "Сертификат сайта выдан центром, который установлен на этом компьютере. Так работают антивирусы и рабочие сети, но так же выглядит перехват",
+        )
+      : event.kind === "changed"
+        ? tr("У защищённого сайта сменился центр сертификации")
+        : tr(
+            "Соединение остановлено: защищённый сайт ответил чужим сертификатом",
+          );
+  for (const b of windows)
+    if (b.ctx === ctx)
+      b.send("notice", text + ": " + event.host + " · " + event.root);
 }
 let memorySample = { time: 0, used: 0 };
 function snapshot() {
@@ -157,6 +179,25 @@ export async function launch() {
     if (b) return { win: b.win, tr: (s) => b.ctx.profile.translate(s) };
   });
   regular = new Context(profile);
+  regular.onTrust = (event) => {
+    announceTrust(regular, event);
+    if (event.kind === "changed") profile.schedule();
+  };
+  roots = new RootWatch(
+    path.join(app.getPath("userData"), "windows-roots.json"),
+    { read: readRoots },
+    (fresh) => {
+      const text =
+        profile.translate("В Windows появился новый корневой сертификат") +
+        ": " +
+        fresh
+          .map((c) => c.name)
+          .join(", ")
+          .slice(0, 200);
+      for (const b of windows) b.send("notice", text);
+    },
+  );
+  if (process.platform === "win32") roots.start();
   addons = new ExtensionManager(regular.session, profile);
   await addons.restore();
   softwareGraphics = !!app
@@ -178,7 +219,9 @@ export async function launch() {
   });
   Menu.setApplicationMenu(null);
   ipcMain.on("command", (e, action: unknown, ...args: unknown[]) => {
-    const b = [...windows].find((b) => b.win.webContents === e.sender);
+    const b = [...windows].find(
+      (b) => !b.win.isDestroyed() && b.win.webContents === e.sender,
+    );
     if (b && e.senderFrame === e.sender.mainFrame && typeof action === "string")
       b.run(action, args[0], args[1]);
   });
@@ -187,6 +230,7 @@ export async function launch() {
     e.preventDefault();
     snapshot();
     night.stop();
+    roots?.stop();
     updater?.stop();
     clearTimeout(networkTimer);
     for (const ctx of contexts()) {
@@ -337,6 +381,37 @@ export class Browser {
             ? p[key]
             : [];
     this.send("panelData", { key, items });
+  }
+  private openSecurity() {
+    this.panel = "security";
+    this.panelData();
+    return this.sendSecurity();
+  }
+  // Answers with the data of the page that is active when the answer is ready.
+  private async sendSecurity() {
+    if (this.panel !== "security") return;
+    const t = this.tabs.active,
+      w = this.tabs.current,
+      url = t.url;
+    const settled =
+      !!w && !w.isDestroyed() && !w.isLoadingMainFrame() && w.getURL() === url;
+    const transport =
+      settled && !t.error && url.startsWith("https:")
+        ? await readTransport(w)
+        : undefined;
+    if (this.win.isDestroyed() || this.tabs.active !== t || t.url !== url)
+      return;
+    this.send("security", {
+      site: siteReport(
+        { url, error: this.tr(t.error), explain: this.tr(explain(t.error)) },
+        transport,
+        this.ctx.trust,
+        !this.ctx.incognito,
+      ),
+      stopped: t.stopped ?? 0,
+      store: storeReport(roots?.list ?? [], roots?.added ?? []),
+      checked: !!roots?.list.length,
+    });
   }
   private editing?: { original?: Link; batch?: Link[] };
   private editBookmark(original?: Link, batch?: Link[]) {
@@ -864,23 +939,30 @@ export class Browser {
       case "exitFullscreen":
         return;
       case "authorities":
-        return showAuthorities(win, this.tr);
-      case "certificate": {
-        const url = t.url;
-        const valid = () =>
-          !win.isDestroyed() &&
-          this.tabs === x &&
-          x.current === w &&
-          !!w &&
-          !w.isDestroyed() &&
-          !w.isLoadingMainFrame() &&
-          !t.error &&
-          w.getURL() === url &&
-          url.startsWith("https://") &&
-          new URL(url).origin === a;
-        if (w && valid()) return showPageCertificate(win, w, valid, this.tr);
-        return;
+        void roots?.check().then(
+          () => this.sendSecurity(),
+          () => this.send("notice", "Не удалось прочитать хранилище Windows"),
+        );
+        return this.openSecurity();
+      case "certificate":
+        return this.openSecurity();
+      case "securityRefresh":
+        return this.sendSecurity();
+      case "protectSite": {
+        const host = URL.parse(t.url)?.hostname;
+        if (ctx.incognito || !host || host !== a) return;
+        if (ctx.trust.protect(host, b === true)) {
+          ctx.refused.delete(host);
+          p.schedule();
+        }
+        return this.sendSecurity();
       }
+      case "copyFingerprint":
+        if (typeof a === "string" && /^([\dA-F]{2}:){31}[\dA-F]{2}$/.test(a)) {
+          await clipboard.writeText(a);
+          this.send("notice", "Отпечаток скопирован");
+        }
+        return;
       case "siteInfo":
         if (
           !w ||
@@ -1533,7 +1615,7 @@ export class Browser {
         return;
       case "panel":
         if (typeof a !== "string") return;
-        if (this.inPixel && a && a !== "studio") return;
+        if (this.inPixel && a && a !== "studio" && a !== "security") return;
         if (
           ![
             "",
@@ -1546,12 +1628,14 @@ export class Browser {
             "themes",
             "connect",
             "studio",
+            "security",
           ].includes(a)
         )
           return;
         this.panel = a;
         if (a === "settings" || a === "connect") this.render();
         this.panelData();
+        if (a === "security") await this.sendSecurity();
         return;
       case "panelWidth":
         if (
@@ -1663,6 +1747,7 @@ export class Browser {
             }
           }
           p.history = [];
+          ctx.trust.forget();
           p.icons = {};
           await p.flush();
         }

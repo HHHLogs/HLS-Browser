@@ -189,7 +189,7 @@ export class BrowserMenus {
       ...(secure
         ? [
             {
-              label: this.host.tr("Просмотреть сертификат"),
+              label: this.host.tr("Центр безопасности"),
               click: () => this.host.run("certificate", origin),
             },
           ]

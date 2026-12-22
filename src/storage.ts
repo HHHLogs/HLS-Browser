@@ -13,6 +13,7 @@ export type Snapshot = Pick<
   | "bookmarks"
   | "shortcuts"
   | "grants"
+  | "guarded"
   | "windows"
 > &
   Partial<Pick<Profile, "history" | "transfers">> & {
@@ -95,6 +96,7 @@ export class Storage {
       bookmarks: p.bookmarks,
       shortcuts: p.shortcuts,
       grants: p.grants,
+      guarded: p.guarded,
       windows: p.windows,
     };
     if (!previous || delta.has("history")) snapshot.history = p.history;

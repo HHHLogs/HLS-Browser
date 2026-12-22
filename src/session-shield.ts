@@ -40,6 +40,7 @@ export function installShield(
   session: Session,
   profile: Pick<Profile, "grants" | "settings">,
   shield: Shield,
+  trust: { httpsOnly(url: string): string },
   report: (page: WebContents | undefined, reason: Stopped, url: string) => void,
 ) {
   const local = new LocalGuard(async (host) => {
@@ -67,6 +68,8 @@ export function installShield(
     const reason = shield.decide(d, prefs(d));
     if (reason) return stop(reason);
     const next = () => {
+      const secure = d.resourceType === "mainFrame" && trust.httpsOnly(d.url);
+      if (secure) return answer({ redirectURL: secure });
       const clean =
         d.resourceType === "mainFrame" &&
         d.method === "GET" &&
