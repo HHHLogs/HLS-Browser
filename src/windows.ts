@@ -1,3 +1,8 @@
+import {
+  installCertificatePolicy,
+  showAuthorities,
+  showPageCertificate,
+} from "./certificates";
 import { providerGroups } from "./resolvers";
 import { resolverOptions, serviceFor } from "./connect";
 import { IslandView } from "./island-view";
@@ -124,6 +129,18 @@ export async function launch() {
     await updater.clean();
     updater.schedule(profile.settings.checkUpdates);
   }
+  installCertificatePolicy((page) => {
+    if (page.isDestroyed()) return;
+    const b = [...windows].find(
+      (b) =>
+        b.tabs.current === page &&
+        !b.win.isDestroyed() &&
+        b.win.isFocused() &&
+        !b.tabs.covered &&
+        wizard !== b,
+    );
+    if (b) return { win: b.win, tr: (s) => b.ctx.profile.translate(s) };
+  });
   regular = new Context(profile);
   addons = new ExtensionManager(regular.session, profile);
   await addons.restore();
@@ -854,6 +871,14 @@ export class Browser {
         enabled: false,
       },
       { type: "separator" },
+      ...(secure
+        ? [
+            {
+              label: this.tr("Просмотреть сертификат"),
+              click: () => this.run("certificate", origin),
+            },
+          ]
+        : []),
       ...options,
       {
         label: this.tr("Сбросить разрешения"),
@@ -987,6 +1012,24 @@ export class Browser {
     switch (action) {
       case "exitFullscreen":
         return;
+      case "authorities":
+        return showAuthorities(win, this.tr);
+      case "certificate": {
+        const url = t.url;
+        const valid = () =>
+          !win.isDestroyed() &&
+          this.tabs === x &&
+          x.current === w &&
+          !!w &&
+          !w.isDestroyed() &&
+          !w.isLoadingMainFrame() &&
+          !t.error &&
+          w.getURL() === url &&
+          url.startsWith("https://") &&
+          new URL(url).origin === a;
+        if (w && valid()) return showPageCertificate(win, w, valid, this.tr);
+        return;
+      }
       case "siteInfo":
         if (!w || t.error || !web(t.url) || w.getURL() !== t.url) return;
         return Menu.buildFromTemplate(

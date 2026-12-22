@@ -4,6 +4,7 @@ import {
   WebContentsView,
   type WebContents,
 } from "electron";
+import { connectionLabel } from "./security";
 import { zoomFor } from "./zoom";
 import { trail, type Trail } from "./trail";
 import { Workspace } from "./workspace";
@@ -623,6 +624,14 @@ export class Tabs extends Workspace<Tab> {
           url,
           title: url ? title : this.ctx.profile.translate(pages[page]),
           error: this.ctx.profile.translate(error),
+          connection: this.ctx.profile.translate(
+            connectionLabel(
+              url,
+              error,
+              !!view?.webContents.isLoadingMainFrame(),
+              !!view && view.webContents.getURL() === url,
+            ),
+          ),
           loading: view?.webContents.isLoadingMainFrame(),
           audible: view?.webContents.isCurrentlyAudible() ?? false,
         }),

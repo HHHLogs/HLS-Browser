@@ -721,3 +721,8 @@ output {
   border-left-width: 6px;
   border-block-width: 4px;
 }
+
+#address #scheme.failed:disabled {
+  color: #ff7777;
+  opacity: 1;
+}

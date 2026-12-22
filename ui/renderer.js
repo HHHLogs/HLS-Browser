@@ -372,12 +372,9 @@ function render(s) {
   $("#reload").title = t.loading ? tr("Остановить") : tr("Обновить");
   $("#scheme").hidden = !t.url;
   $("#scheme").disabled = !!(t.error || t.loading);
-  $("#scheme").textContent = t.url
-    ? t.url.startsWith("https:")
-      ? "HTTPS"
-      : tr("Не защищено")
-    : "";
-  $("#scheme").classList.toggle("warn", t.url.startsWith("http:"));
+  $("#scheme").textContent = t.connection;
+  $("#scheme").classList.toggle("warn", !!t.error || t.url.startsWith("http:"));
+  $("#scheme").classList.toggle("failed", !!t.error);
   $("#zoom").hidden = !t.url || s.zoom === s.settings.zoom;
   $("#zoom").textContent = s.zoom + "%";
 
@@ -739,6 +736,18 @@ function settings(grants, previous) {
     setting(tr("Восстанавливать окна и вкладки"), "restore"),
   );
   group("HLS Connect", ...connectRows(setting));
+  group(
+    tr("Сертификаты и безопасность"),
+    row(
+      el("span", tr("Сертификаты Минцифры")),
+      button(tr("Проверить в Windows"), () => send("authorities")),
+    ),
+    row(
+      button(tr("Инструкция на Госуслугах"), () =>
+        send("openLink", "https://www.gosuslugi.ru/crt"),
+      ),
+    ),
+  );
   const privacy = [
     ...(!state.incognito
       ? [setting(tr("Сохранять историю"), "saveHistory")]
