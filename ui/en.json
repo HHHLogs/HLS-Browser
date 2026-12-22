@@ -446,5 +446,9 @@
   "Проверить в Windows": "Check Windows stores",
   "Инструкция на Госуслугах": "Instructions on Gosuslugi",
   "Адреса открытых вкладок сохраняются отдельно. При отключённой истории адреса с параметрами или фрагментом не восстанавливаются.": "Open tab addresses are saved separately. When history is off, URLs with queries or fragments are not restored.",
-  "Профиль повреждён. Проверьте восстановленные настройки и разрешения сайтов.": "Profile damaged. Review recovered settings and site permissions."
+  "Профиль повреждён. Проверьте восстановленные настройки и разрешения сайтов.": "Profile damaged. Review recovered settings and site permissions.",
+  "Интерфейс не отвечает. Несохранённые изменения могут быть потеряны.": "The renderer is unresponsive. Unsaved changes may be lost.",
+  "Подождать": "Wait",
+  "Перезапустить": "Restart",
+  "Интерфейс несколько раз завершился с ошибкой. Повторить запуск?": "The interface crashed repeatedly. Retry?"
 }

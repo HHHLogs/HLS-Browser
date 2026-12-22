@@ -4,6 +4,7 @@ import {
   WebContentsView,
   type WebContents,
 } from "electron";
+import { watchRenderer } from "./responsiveness";
 import { connectionLabel } from "./security";
 import { zoomFor } from "./zoom";
 import { trail, type Trail } from "./trail";
@@ -467,6 +468,17 @@ export class Tabs extends Workspace<Tab> {
     });
     w.setAudioMuted(t.muted);
     const valid = () => t.view === view && !w.isDestroyed();
+    watchRenderer(
+      this.win,
+      w,
+      (s) => this.ctx.profile.translate(s),
+      () => valid() && this.active === t && this.visible && !this.covered,
+      () => {
+        this.dispose(t);
+        this.load(t, t.url);
+      },
+      () => this.close(t),
+    );
     const sync = () => {
       if (valid()) this.changed();
     };

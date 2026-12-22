@@ -3,6 +3,7 @@ import {
   showAuthorities,
   showPageCertificate,
 } from "./certificates";
+import { CrashBudget, watchRenderer } from "./responsiveness";
 import { providerGroups } from "./resolvers";
 import { resolverOptions, serviceFor } from "./connect";
 import { IslandView } from "./island-view";
@@ -466,11 +467,46 @@ export class Browser {
         ]).popup({ window: win });
     });
     w.on("did-finish-load", () => this.send("icons", this.ctx.profile.icons));
+    const crashes = new CrashBudget();
+    watchRenderer(
+      win,
+      w,
+      this.tr,
+      () => !exiting,
+      () => w.forcefullyCrashRenderer(),
+      () => {
+        this.confirmedClose = true;
+        win.close();
+      },
+    );
     w.on("render-process-gone", () => {
       this.addressList.dispose();
       this.pendingDialog?.(false);
       this.editing = undefined;
-      if (!win.isDestroyed() && !exiting) w.reload();
+      if (win.isDestroyed() || exiting) return;
+      if (crashes.allow()) return w.reload();
+      void dialog
+        .showMessageBox(win, {
+          type: "error",
+          message: this.tr(
+            "Интерфейс несколько раз завершился с ошибкой. Повторить запуск?",
+          ),
+          buttons: [this.tr("Закрыть"), this.tr("Перезапустить")],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        .then(({ response }) => {
+          if (win.isDestroyed() || exiting) return;
+          if (response === 1) return w.reload();
+          this.confirmedClose = true;
+          win.close();
+        })
+        .catch(() => {
+          if (!win.isDestroyed()) {
+            this.confirmedClose = true;
+            win.close();
+          }
+        });
     });
     win.on("resize", () => {
       this.dismissSuggestions();
