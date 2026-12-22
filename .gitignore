@@ -11,3 +11,7 @@ ui/generated/
 # Local release signing keys
 *.pem
 *.key
+
+# Visual Studio local state
+.vs/
+*.vcxproj.user

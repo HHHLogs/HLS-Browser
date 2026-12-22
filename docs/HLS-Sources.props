@@ -1,0 +1,6 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <None Include="src\**\*.ts;ui\**\*.js;ui\**\*.css;ui\**\*.html;ui\en.json;scripts\*.mjs;tests\*.cjs"
+          Exclude="ui\generated\**\*" />
+  </ItemGroup>
+</Project>

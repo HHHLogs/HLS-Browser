@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Manual|x64">
+      <Configuration>Manual</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Migration|x64">
+      <Configuration>Migration</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Recovery|x64">
+      <Configuration>Recovery</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Tests|x64">
+      <Configuration>Tests</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{91A0930A-216F-44D3-BD3B-31CE61610728}</ProjectGuid>
+    <Keyword>MakeFileProj</Keyword>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ProjectName>HLS Browser</ProjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Makefile</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)dist\</OutDir>
+    <IntDir>$(ProjectDir).vs\hls\$(Configuration)\</IntDir>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+    <NMakeOutput>$(ProjectDir)dist\main.js</NMakeOutput>
+    <NMakeBuildCommandLine>call npm.cmd run build</NMakeBuildCommandLine>
+    <NMakeReBuildCommandLine>$(NMakeBuildCommandLine)</NMakeReBuildCommandLine>
+    <NMakeCleanCommandLine>echo HLS Browser: generated JavaScript is refreshed by the next build.</NMakeCleanCommandLine>
+    <HlsMode>main</HlsMode>
+    <HlsMode Condition="'$(Configuration)'=='Manual'">manual</HlsMode>
+    <HlsMode Condition="'$(Configuration)'=='Recovery'">recovery</HlsMode>
+    <HlsMode Condition="'$(Configuration)'=='Migration'">migration</HlsMode>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <LocalDebuggerCommand>$(ProjectDir)node_modules\electron\dist\electron.exe</LocalDebuggerCommand>
+    <LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory>
+    <LocalDebuggerCommandArguments>"$(ProjectDir)docs\Start-HLS-QA.cjs" $(HlsMode)</LocalDebuggerCommandArguments>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="docs\Visual-Studio-2026.md" />
+    <None Include="docs\Start-HLS-QA.cjs" />
+    <None Include="README.md" />
+    <None Include="package.json" />
+    <None Include="package-lock.json" />
+    <None Include="tsconfig.json" />
+  </ItemGroup>
+  <Import Project="docs\HLS-Sources.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <!-- Makefile projects invoke the repository's build directly. No C++ compilation. -->
+  <Target Name="RestoreHlsPackages" Inputs="package.json;package-lock.json"
+          Outputs="node_modules\.hls-vs-ready">
+    <Message Importance="high" Text="HLS Browser: installing locked dependencies..." />
+    <Exec Command="call npm.cmd ci --include=dev --no-fund --no-audit" />
+    <Touch Files="node_modules\.hls-vs-ready" AlwaysCreate="true" />
+  </Target>
+  <Target Name="PrepareHls" BeforeTargets="Build;Rebuild" DependsOnTargets="RestoreHlsPackages"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Condition="!Exists('$(LocalDebuggerCommand)')" Command="call node_modules\.bin\install-electron.cmd" />
+    <Error Condition="!Exists('$(LocalDebuggerCommand)')" Text="HLS Browser: Electron is missing. Check the installation output and GitHub access." />
+  </Target>
+  <Target Name="TestHls" AfterTargets="Build;Rebuild"
+          Condition="'$(Configuration)' == 'Tests' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="call npm.cmd test" />
+    <Exec Command="call npm.cmd run test:tls" />
+    <Exec Command="call npm.cmd run smoke:tls" />
+    <Exec Command="call npm.cmd run smoke" />
+    <Message Importance="high" Text="HLS Browser: ALL TESTS PASSED" />
+  </Target>
+</Project>
