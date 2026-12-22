@@ -1,5 +1,6 @@
 import { Storage } from "./storage";
 import { sessionSnapshot, restorable } from "./privacy";
+import { profilesFrom, type NetworkProfile } from "./network-profile";
 import { connectDefaults, providers, type Provider } from "./connect";
 import { validRecord, type Installed } from "./extensions";
 import type { SavedSpace } from "./tabs";
@@ -44,6 +45,12 @@ export const defaults = {
   adblock: true,
   blockTrackers: true,
   blockCookies: true,
+  smartSleep: true,
+  sleepMinutes: 15,
+  sleepExcept: "",
+  translationTarget: "ru",
+  translateSites: "",
+  translateLanguages: "",
   turbo: false, // legacy preconnect preference used by Welcome
   turboMode: false,
   ambient: true,
@@ -55,6 +62,35 @@ export const defaults = {
 export type Settings = typeof defaults;
 export function change(settings: Settings, key: string, value: unknown) {
   readNightSetting(settings, key, value);
+  if (
+    key === "sleepMinutes" &&
+    typeof value === "number" &&
+    [5, 10, 15, 30, 60].includes(value)
+  )
+    settings.sleepMinutes = value;
+  if (key === "translationTarget" && (value === "en" || value === "ru"))
+    settings.translationTarget = value;
+  if (key === "translateLanguages" && typeof value === "string")
+    settings.translateLanguages = [
+      ...new Set(value.split(",").filter((v) => v === "ru" || v === "en")),
+    ].join(",");
+  if (
+    (key === "sleepExcept" || key === "translateSites") &&
+    typeof value === "string"
+  ) {
+    const hosts = value
+      .slice(0, 8192)
+      .split(/[\s,;]+/)
+      .map((x) => URL.parse("https://" + x)?.hostname)
+      .filter(Boolean);
+    settings[key] = [...new Set(hosts)].slice(0, 100).join(",");
+  }
+  if (
+    key === "dnsBackup" &&
+    typeof value === "string" &&
+    (!value || Object.hasOwn(providers, value))
+  )
+    settings.dnsBackup = value as Provider | "";
   if (
     key === "dnsProvider" &&
     typeof value === "string" &&
@@ -104,7 +140,10 @@ export function change(settings: Settings, key: string, value: unknown) {
     settings.zoom = value;
   if (
     typeof value === "boolean" &&
-    (key === "secureDns" ||
+    (key === "connectEnabled" ||
+      key === "smartAuto" ||
+      key === "videoDiagnostics" ||
+      key === "secureDns" ||
       key === "autoRecover" ||
       key === "saveHistory" ||
       key === "sleepTabs" ||
@@ -116,6 +155,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "ask" ||
       key === "compact" ||
       key === "collapsed" ||
+      key === "smartSleep" ||
       key === "adblock" ||
       key === "blockTrackers" ||
       key === "blockCookies" ||
@@ -129,6 +169,8 @@ export function change(settings: Settings, key: string, value: unknown) {
 }
 export class Profile {
   settings = { ...defaults };
+  // Aggregates of Smart Auto. No addresses, network names or sites.
+  networkProfiles: NetworkProfile[] = [];
   welcomeStep: number | null = 0;
   translate(text: string) {
     return this.settings.language === "en" && Object.hasOwn(english, text)
@@ -165,6 +207,7 @@ export class Profile {
     const { data, recovered } = await this.storage.load(this.file);
     this.recovered = recovered;
     if (!data) return;
+    this.networkProfiles = profilesFrom(data.networkProfiles);
     if (Array.isArray(data.addons))
       this.addons = data.addons.filter(validRecord);
     // A profile created before Welcome belongs to a returning user.

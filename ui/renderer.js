@@ -38,37 +38,169 @@ const pixels = new PixelEffects();
 $("#turbo").onclick = () =>
   send("setting", "turboMode", !state.settings.turboMode);
 const drawer = createDrawer(send);
+$("#smart-connect").onclick = () =>
+  drawer.select(drawer.key === "smartDetails" ? "" : "smart");
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (
+      drawer.key === "smart" &&
+      !e.target.closest("#drawer,#smart-connect,#popup,dialog")
+    )
+      drawer.select("");
+  },
+  true,
+);
+const popupPanel = $("#popup");
+let popupToken;
+function showMenu(rows, point, choose, token) {
+  if (popupPanel.matches(":popover-open")) popupPanel.hidePopover();
+  const owner = document.activeElement;
+  const range =
+    typeof owner?.selectionStart === "number"
+      ? [owner.selectionStart, owner.selectionEnd]
+      : null;
+  const modal = document.querySelector("dialog[open]");
+  if (modal) modal.append(popupPanel);
+  popupToken = token;
+  popupPanel.onbeforetoggle = (e) => {
+    if (e.newState !== "closed") return;
+    if (popupToken !== undefined) send("menuChoice", popupToken, -1);
+    popupToken = undefined;
+    popupPanel.onbeforetoggle = null;
+    popupPanel.onkeydown = null;
+    popupPanel.replaceChildren();
+    if (modal) document.body.append(popupPanel);
+    send("shellMenu", false);
+  };
+  renderHlsMenu(
+    popupPanel,
+    rows,
+    (index) => {
+      popupToken = undefined;
+      popupPanel.hidePopover();
+      if (owner?.isConnected) {
+        owner.focus({ preventScroll: true });
+        if (range) owner.setSelectionRange(...range);
+      }
+      choose(index);
+    },
+    () => {
+      if (!popupPanel.matches(":popover-open")) popupPanel.showPopover();
+      const w = popupPanel.offsetWidth,
+        h = popupPanel.offsetHeight;
+      popupPanel.style.left =
+        Math.max(
+          6,
+          Math.min(innerWidth - w - 6, point.x - (point.right ? w : 0)),
+        ) + "px";
+      popupPanel.style.top =
+        Math.max(6, Math.min(innerHeight - h - 6, point.y)) + "px";
+    },
+  );
+  send("shellMenu", true);
+}
+// Editable group and folder names keep free text and use the same menu inside a modal.
+function nameOptions(input, names) {
+  if (!names.length) return;
+  const field = el("span", null, "name-options");
+  input.replaceWith(field);
+  const open = () => {
+    const r = input.getBoundingClientRect();
+    const rows = names.map((label, index) => ({ label, index }));
+    showMenu(rows, { x: r.left, y: r.bottom + 3 }, (i) => {
+      if (i >= 0) input.value = names[i];
+      input.focus();
+    });
+  };
+  const list = button("", open);
+  list.type = "button";
+  list.setAttribute("aria-haspopup", "menu");
+  list.ariaLabel = input.placeholder;
+  list.append(icon("chevron-down"));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      open();
+    }
+  });
+  field.append(input, list);
+}
 function popup(e, items) {
   e.preventDefault();
-  const panel = $("#popup");
-  panel.replaceChildren();
-  for (const [title, run, hint] of items) {
-    const option = button(title, () => {
-      panel.hidePopover();
-      run();
-    });
-    if (hint) option.append(el("small", hint));
-    panel.append(option);
-  }
-  panel.showPopover();
-  panel.style.left =
-    Math.min(e.clientX, innerWidth - panel.offsetWidth - 5) + "px";
-  panel.style.top =
-    Math.min(e.clientY, innerHeight - panel.offsetHeight - 5) + "px";
-  panel.onkeydown = (e) => {
-    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-    e.preventDefault();
-    const next =
-      e.key === "ArrowUp"
-        ? e.target.previousElementSibling || panel.lastElementChild
-        : e.target.nextElementSibling || panel.firstElementChild;
-    next.focus();
-  };
-  panel.firstElementChild.focus();
+  const rows = items.map(([label, , accelerator], index) => ({
+    label,
+    index,
+    accelerator,
+  }));
+  showMenu(rows, { x: e.clientX, y: e.clientY, right: e.alignRight }, (i) =>
+    items[i]?.[1](),
+  );
 }
-setInterval(() => {
-  if ($("#ram") && !document.hidden) send("memory");
-}, 5000);
+function hideMenu() {
+  if (popupPanel.matches(":popover-open")) popupPanel.hidePopover();
+}
+document.addEventListener(
+  "beforetoggle",
+  (e) => {
+    if (e.target.matches("dialog:not(#welcome)"))
+      send("shellDialog", e.newState === "open");
+    if (e.target.matches("select")) send("shellMenu", e.newState === "open");
+  },
+  true,
+);
+window.addEventListener("resize", hideMenu);
+window.addEventListener("blur", hideMenu);
+document.addEventListener(
+  "contextmenu",
+  (e) => {
+    if (!e.target.closest("#popup"))
+      send("menuAnchor", { x: e.clientX, y: e.clientY });
+  },
+  true,
+);
+function anchor(node) {
+  const r = node.getBoundingClientRect(),
+    right = r.right > innerWidth / 2;
+  send("menuAnchor", { x: right ? r.right : r.left, y: r.bottom + 4, right });
+}
+document.addEventListener(
+  "click",
+  (e) => {
+    const node = e.target.closest("button");
+    if (
+      node &&
+      !node.closest("#popup") &&
+      node.matches(
+        "[data-action=menu],#hls-tools,#addons,#scheme,#bookmarks-bar button",
+      )
+    )
+      anchor(node);
+  },
+  true,
+);
+function enginePicker(e) {
+  if (!current?.url || current.error) return;
+  e.preventDefault();
+  anchor(engine);
+  send("engineMenu");
+}
+engine.addEventListener("pointerdown", (e) => {
+  if (!e.button) enginePicker(e);
+});
+engine.addEventListener("keydown", (e) => {
+  if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) enginePicker(e);
+});
+let ramTick;
+function ramMonitor() {
+  clearInterval(ramTick);
+  if (!effects.deep && !document.hidden)
+    ramTick = setInterval(() => {
+      if ($("#ram")) send("memory");
+    }, 5000);
+}
+document.addEventListener("visibilitychange", ramMonitor);
+ramMonitor();
 function accessories(s, t) {
   if (!engine.length)
     for (const name of s.engines) engine.add(new Option(tr(name), name));
@@ -124,7 +256,8 @@ $("#shortcut").onsubmit = (e) => {
   $("dialog").close();
 };
 function tabs(s, changed) {
-  if (drag) return;
+  if (drag && s.tabs.some((t) => t.id === drag)) return;
+  drag = null;
   const bar = $("#tabs");
   const before = pixelSwitch.flight ? null : tabMotion.capture(bar);
   const nodes = s.tabs.map((t) => {
@@ -137,6 +270,28 @@ function tabs(s, changed) {
     );
     tab.setAttribute("role", "tab");
     tab.dataset.tabId = t.id;
+    tab.tabIndex = t.id === s.active ? 0 : -1;
+    tab.onkeydown = (e) => {
+      if (e.target !== tab) return;
+      const i = s.tabs.indexOf(t);
+      const neighbor = {
+        ArrowLeft: (i + s.tabs.length - 1) % s.tabs.length,
+        ArrowRight: (i + 1) % s.tabs.length,
+        Home: 0,
+        End: s.tabs.length - 1,
+      }[e.key];
+      if (neighbor !== undefined) {
+        e.preventDefault();
+        bar.children[neighbor]?.focus();
+        send("select", s.tabs[neighbor].id);
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        send("select", t.id);
+      } else if (e.key === "Delete") {
+        e.preventDefault();
+        send("close", t.id);
+      }
+    };
     tab.setAttribute("aria-selected", String(t.id === s.active));
     tab.title = t.group ? t.group + " · " + t.title : t.title;
     if (changed && t.id === s.active) tab.classList.add("selected-now");
@@ -187,8 +342,16 @@ function tabs(s, changed) {
     };
     tab.oncontextmenu = (e) => {
       e.preventDefault();
-      if (current.url) return send("tabMenu", t.id);
+      if (current.url && !current.error) return send("tabMenu", t.id);
       popup(e, [
+        ...(t.loaded && t.id !== s.active && !t.error
+          ? [
+              [
+                tr(t.sleeping ? "Разбудить вкладку" : "Усыпить вкладку"),
+                () => send("tabSleep", t.id),
+              ],
+            ]
+          : []),
         [tr(t.pinned ? "Открепить" : "Закрепить"), () => send("pin", t.id)],
         [
           tr(t.muted ? "Включить звук" : "Выключить звук"),
@@ -231,6 +394,13 @@ function tabs(s, changed) {
       badge.src = "generated/pixel-brand.png";
       tab.append(badge);
     } else tab.append(glyph);
+    if (t.sleeping) {
+      tab.classList.add("sleeping");
+      const badge = icon("moon");
+      badge.classList.add("sleep-badge");
+      tab.append(badge);
+      tab.title = tr("Вкладка спит") + " · " + tab.title;
+    }
     if (t.pinned) tab.append(icon("pin"));
     if (t.muted || t.audible) {
       const sound = button(
@@ -253,7 +423,9 @@ function tabs(s, changed) {
     tab.append(el("span", t.title), close);
     return tab;
   });
+  const focused = bar.contains(document.activeElement);
   bar.replaceChildren(...nodes);
+  if (focused) bar.querySelector(".active")?.focus({ preventScroll: true });
   tabMotion.play(bar, before);
   if (changed)
     bar.querySelector(".active")?.scrollIntoView({ inline: "nearest" });
@@ -264,9 +436,12 @@ function selectVisibleTab(id) {
   const active = bar.querySelector(".active");
   active?.classList.remove("active", "selected-now");
   active?.setAttribute("aria-selected", "false");
+  if (active) active.tabIndex = -1;
   const next = bar.querySelector('[data-tab-id="' + id + '"]');
+  if (!next) return tabs(state, true);
   next.classList.add("active", "selected-now");
   next.setAttribute("aria-selected", "true");
+  next.tabIndex = 0;
   next.scrollIntoView({ inline: "nearest" });
   tabMotion.play(bar, before);
 }
@@ -287,6 +462,8 @@ function render(s) {
       const old = state.tabs[i];
       return (
         old.id !== tab.id ||
+        old.sleeping !== tab.sleeping ||
+        old.loaded !== tab.loaded ||
         old.pinned !== tab.pinned ||
         old.group !== tab.group ||
         old.muted !== tab.muted ||
@@ -299,6 +476,16 @@ function render(s) {
       );
     });
   const spaceChanged = state?.pixel !== s.pixel;
+  if (
+    state &&
+    (state.tabs.length !== s.tabs.length ||
+      switched ||
+      spaceChanged ||
+      state.settings.nightModeEnabled !== s.settings.nightModeEnabled ||
+      state.settings.theme !== s.settings.theme ||
+      s.settings.turboMode !== state.settings.turboMode)
+  )
+    hideMenu();
   if (state && spaceChanged) {
     drag = null;
     if (state.pixel) {
@@ -322,6 +509,7 @@ function render(s) {
     homeData = undefined;
   }
   state = s;
+  smartIndicator(s.connect);
   updateIndicator();
   applyPersonal(s);
   if (spaceChanged) {
@@ -357,15 +545,19 @@ function render(s) {
     if (drawer.key === "studio" && (t.url || t.page !== "home"))
       drawer.select("");
     $("dialog").close();
-    $("#popup").hidePopover();
+    hideMenu();
   }
-  if (update || document.activeElement !== url) url.value = t.url;
+  if (
+    update ||
+    (document.activeElement !== url && !popupPanel.matches(":popover-open"))
+  )
+    url.value = t.url;
   $("#private").hidden = !s.incognito;
   $("#addons").hidden = !s.extensions.some((e) => e.popup);
   $("#home").hidden = !s.settings.home;
   if (!s.pixel) island.setExpanded(!s.settings.collapsed);
   welcome.render(s);
-  drawer.sync(s);
+  drawer.sync(s, tabsChanged || switched);
   ambient.sync();
   pixels.sync();
   $("#max").title = s.max ? tr("Восстановить") : tr("Развернуть");
@@ -399,12 +591,20 @@ function render(s) {
     main.replaceChildren();
     main.scrollTop = 0;
     if (t.error) {
-      const section = el("section");
+      const section = el("section", null, "page-error");
+      section.setAttribute("role", "alert");
+      const blocked = t.error.startsWith("HLS Shield ·");
       section.append(
-        el("h1", tr("Не удалось открыть страницу")),
+        icon(blocked ? "shield-alert" : "wifi"),
+        el(
+          "h1",
+          tr(blocked ? "Сайт заблокирован" : "Не удалось открыть страницу"),
+        ),
         ...(t.explain ? [el("p", t.explain)] : []),
         el("p", t.error, t.explain ? "muted" : undefined),
-        button(tr("Повторить"), () => send("reload"), "primary"),
+        blocked
+          ? button(tr("На главную"), () => send("home"), "primary")
+          : button(tr("Повторить"), () => send("reload"), "primary"),
         ...(/ERR_CERT_/.test(t.error)
           ? [
               button(tr("Открыть центр безопасности"), () =>
@@ -785,6 +985,26 @@ function settings(grants, previous) {
         ),
       ),
     );
+  group(
+    tr("Инструменты HLS"),
+    row(
+      el("span", "Smart Sleep"),
+      button(tr("Настроить"), () => send("tool", "sleep")),
+    ),
+    row(
+      el("span", "HLS Vault"),
+      button(tr("Открыть"), () => send("tool", "vault")),
+    ),
+    row(
+      el("span", "HLS Shield"),
+      button(tr("Защита"), () => send("tool", "shield")),
+    ),
+    setting(tr("Язык перевода"), "translationTarget", ["ru", "en"]),
+    row(
+      el("span", "HLS Deep Sleep"),
+      button(tr("Усыпить браузер"), () => send("deepSleep")),
+    ),
+  );
   group("HLS Connect", ...connectRows(setting));
   group(
     tr("Сертификаты и безопасность"),
@@ -917,6 +1137,7 @@ function settings(grants, previous) {
 }
 const homeDrafts = {};
 listen((topic, data) => {
+  if (featureEvent(topic, data)) return;
   addressBox.receive(topic, data);
   if (topic === "scrollConnect") {
     const filter = main.querySelector(".settings-filter");
@@ -932,6 +1153,7 @@ listen((topic, data) => {
   }
   if (topic === "connectionState" && state) {
     state.connect = data;
+    smartIndicator(data);
     for (const card of document.querySelectorAll(".connect"))
       card.syncNetwork(data);
   }
@@ -1027,6 +1249,14 @@ listen((topic, data) => {
     drawer.security();
   }
   if (topic === "dialog") hlsDialog(data);
+  if (topic === "menuModel")
+    showMenu(
+      data.rows,
+      data.position,
+      (index) => send("menuChoice", data.token, index),
+      data.token,
+    );
+  if (topic === "menuDismiss" && popupToken === data) hideMenu();
   if (topic === "nightMenu") {
     if (state.pixel) {
       data.push([tr("Все вкладки"), "overview", ""]);
@@ -1041,7 +1271,12 @@ listen((topic, data) => {
         : $("nav [data-action=menu]");
     const r = menu.getBoundingClientRect();
     popup(
-      new MouseEvent("click", { clientX: r.right, clientY: r.bottom }),
+      {
+        preventDefault() {},
+        clientX: r.right,
+        clientY: r.bottom + 4,
+        alignRight: true,
+      },
       data.map(([title, action, hint]) => [
         title,
         () => (action === "customize" ? drawer.select("studio") : send(action)),

@@ -32,6 +32,8 @@ const escape = (s) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 function renderLog(markdown) {
+  // Draft entries must never appear under the last published version.
+  markdown = markdown.replace(/^## В разработке\r?\n[\s\S]*?(?=^## )/m, "");
   const releases = [];
   let article, group;
   for (const raw of markdown.split(/\r?\n/)) {

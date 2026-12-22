@@ -69,9 +69,23 @@ function setupOmnibox(input) {
   };
   input.oncompositionstart = hide;
   input.oncompositionend = request;
-  input.onfocus = () => input.select();
+  // Giving the edit menu focus must not turn a partial selection into "select all".
+  let editing = false;
+  input.addEventListener("contextmenu", () => {
+    editing = true;
+    hide();
+  });
+  input.onfocus = () => {
+    if (!editing) input.select();
+    editing = false;
+  };
   input.onblur = () => {
-    if (!document.hasFocus() && rows.length) return;
+    if (
+      document.querySelector("#popup:popover-open") ||
+      (!document.hasFocus() && (editing || rows.length))
+    )
+      return;
+    editing = false;
     hide();
     if (current) input.value = current.url;
   };
@@ -137,6 +151,7 @@ function setupOmnibox(input) {
       }
       if (topic === "suggestionPick") pick(data.token, data.index, data.newTab);
       if (topic === "dismissSuggestions") {
+        editing = false;
         hide();
         if (current) input.value = current.url;
       }

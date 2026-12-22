@@ -1,17 +1,15 @@
-import {
-  BrowserWindow,
-  Menu,
-  WebContentsView,
-  type WebContents,
-} from "electron";
+import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import { restorable } from "./privacy";
 import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
 import { connectionLabel, explain } from "./security";
-import { dangerous } from "./shield";
+import { connection, dangerous, threat } from "./shield";
 import { calm } from "./calm";
 import { webRtcPolicy } from "./startup-policy";
 import { guardPopups } from "./user-gesture";
+import { TabSleep, due } from "./sleep";
+import { PageTranslation, detect } from "./translate";
+import { category } from "./connect";
 import { zoomFor } from "./zoom";
 import { trail, type Trail } from "./trail";
 import { Workspace } from "./workspace";
@@ -40,6 +38,8 @@ type Tab = TabOptions & {
   title: string;
   error: string;
   view?: WebContentsView;
+  sleep?: TabSleep;
+  translation?: PageTranslation;
   firstPage?: Page;
   sleeping?: boolean;
   inactiveSince?: number;
@@ -62,6 +62,7 @@ export class Tabs extends Workspace<Tab> {
   async releaseIdle(now = Date.now()) {
     if (
       this.checking ||
+      this.deep ||
       !this.ctx.profile.settings.sleepTabs ||
       this.ctx.incognito ||
       this.ctx.downloads.summary.count
@@ -83,6 +84,8 @@ export class Tabs extends Workspace<Tab> {
     if (!t || !view) return;
     this.checking = true;
     try {
+      // A frozen page cannot answer whether it holds unsaved work.
+      await t.sleep?.wake();
       if (
         (await idleDocument(view.webContents)) &&
         this.ctx.profile.settings.sleepTabs &&
@@ -100,6 +103,55 @@ export class Tabs extends Workspace<Tab> {
     }
   }
   visible = true;
+  deep = false;
+  async sweep(now = Date.now()) {
+    const settings = this.ctx.profile.settings;
+    if (!settings.smartSleep || this.deep) return;
+    for (const tab of this.items) {
+      const sleep = tab.sleep;
+      if (
+        (!this.visible || tab !== this.active) &&
+        sleep &&
+        !sleep.frozen &&
+        due(sleep.since, settings.sleepMinutes, now)
+      )
+        await this.sleepTab(tab.id, true);
+    }
+  }
+  async sleepTab(id: number, auto = false) {
+    const tab = this.items.find((t) => t.id === id);
+    if (!tab?.sleep) return false;
+    const sleep = tab.sleep;
+    const eligible = () =>
+      !this.deep &&
+      (!auto || this.ctx.profile.settings.smartSleep) &&
+      tab.sleep === sleep &&
+      (!this.visible || tab !== this.active) &&
+      !tab.error;
+    return sleep.freeze(false, eligible);
+  }
+  async prepare() {
+    this.deep = true;
+    this.covered = true;
+    this.layout();
+    await Promise.all(
+      this.items.map(async (tab) => {
+        tab.translation?.pause();
+        const sleep = tab.sleep;
+        if (sleep && !sleep.frozen && !tab.error)
+          await sleep.freeze(true, () => this.deep && tab.sleep === sleep);
+      }),
+    );
+  }
+  async resume() {
+    this.deep = false;
+    await Promise.all(
+      this.items.map((t) => (t.sleep?.deep ? t.sleep.wake() : undefined)),
+    );
+    this.covered = false;
+    this.layout();
+    if (this.visible) this.active?.translation?.poll();
+  }
   matches(saved?: SavedSpace) {
     if (
       !saved ||
@@ -151,6 +203,8 @@ export class Tabs extends Workspace<Tab> {
     else this.select(this.active);
   }
   suspend() {
+    this.active?.translation?.pause();
+    if (this.active?.sleep) this.active.sleep.since = Date.now();
     this.visible = false;
     this.panelWidth = 0;
     this.layout();
@@ -210,7 +264,19 @@ export class Tabs extends Workspace<Tab> {
   recentlyClosed() {
     return this.closed.map(({ id, url, title, page }) => ({
       id,
-      title: url ? title : this.ctx.profile.translate(pages[page]),
+      title: url
+        ? pageTitle(url, title)
+        : this.ctx.profile.translate(pages[page]),
+      image: url ? this.ctx.profile.icons[new URL(url).origin] : undefined,
+      glyph: url
+        ? "globe"
+        : {
+            home: "house",
+            settings: "settings",
+            downloads: "download",
+            bookmarks: "bookmark",
+            history: "clock",
+          }[page],
     }));
   }
   finding = false;
@@ -268,10 +334,14 @@ export class Tabs extends Workspace<Tab> {
   select(t: Tab) {
     if (!t || !this.items.includes(t)) return;
     this.find(false);
-    if (this.active && this.active !== t)
+    if (this.active && this.active !== t) {
       this.active.inactiveSince = Date.now();
+      this.active.translation?.pause();
+      if (this.active.sleep) this.active.sleep.since = Date.now();
+    }
     this.active = t;
     t.inactiveSince = undefined;
+    if (!this.deep) void t.sleep?.wake().then(() => t.translation?.poll());
     if (!this.visible) {
       this.changed();
       return;
@@ -294,7 +364,7 @@ export class Tabs extends Workspace<Tab> {
       this.shown = view;
     }
     const [width, height] = this.win.getContentSize();
-    view?.setVisible(!this.covered);
+    view?.setVisible(!this.covered && !this.deep);
     const x =
       this.fullscreenInset !== undefined
         ? 0
@@ -305,7 +375,7 @@ export class Tabs extends Workspace<Tab> {
         (this.ctx.profile.settings.bookmarkBar ? 32 : 0) +
         (this.finding ? 36 : 0);
     this.overlay?.(
-      !x && !this.covered && this.fullscreenInset === undefined
+      !x && !this.covered && !this.deep && this.fullscreenInset === undefined
         ? view
         : undefined,
       y,
@@ -370,6 +440,9 @@ export class Tabs extends Workspace<Tab> {
     const view = t.view;
     if (view && !view.webContents.isDestroyed())
       this.ctx.network.recovery.cancel(view.webContents.id);
+    t.sleep = undefined;
+    t.translation?.pause();
+    t.translation = undefined;
     t.view = undefined;
     if (this.shown === view && view) {
       this.overlay?.(undefined, 0, 0);
@@ -405,11 +478,14 @@ export class Tabs extends Workspace<Tab> {
     if (t.url && direction === "back" && t.firstPage)
       this.internal(t.firstPage, "forward");
   }
-  historyMenu(direction: "back" | "forward") {
+  historyMenu(
+    direction: "back" | "forward",
+    show: (items: import("./menu").MenuItem[]) => void,
+  ) {
     const h = this.current?.navigationHistory;
     if (!h) return this.navigate(direction);
     const delta = direction === "back" ? -1 : 1;
-    const items: Electron.MenuItemConstructorOptions[] = [];
+    const items: import("./menu").MenuItem[] = [];
     for (
       let i = h.getActiveIndex() + delta;
       i >= 0 && i < h.length() && items.length < 15;
@@ -419,7 +495,9 @@ export class Tabs extends Workspace<Tab> {
       if (!entry || !web(entry.url)) continue;
       const { url, title } = entry;
       items.push({
-        label: pageTitle(url, title).slice(0, 80).replaceAll("&", "&&"),
+        label: pageTitle(url, title).slice(0, 80),
+        image: this.ctx.profile.icons[new URL(url).origin],
+        glyph: "globe",
         click: () => {
           if (
             this.current?.navigationHistory === h &&
@@ -430,7 +508,7 @@ export class Tabs extends Workspace<Tab> {
       });
     }
     if (!items.length) return this.navigate(direction);
-    Menu.buildFromTemplate(items).popup({ window: this.win });
+    show(items);
   }
   load(t: Tab, url: string, saved?: Trail, attempt = 0) {
     if (!web(url)) return;
@@ -467,6 +545,7 @@ export class Tabs extends Workspace<Tab> {
         // or navigation initiated inside a page. did-fail-load may have fired first.
         if (
           !saved &&
+          this.ctx.profile.settings.connectEnabled &&
           this.ctx.profile.settings.autoRecover &&
           this.visible &&
           t === this.active
@@ -481,6 +560,7 @@ export class Tabs extends Workspace<Tab> {
               !w.isLoadingMainFrame() &&
               t.error &&
               t.url === url &&
+              this.ctx.profile.settings.connectEnabled &&
               this.ctx.profile.settings.autoRecover
             )
               this.load(t, url, undefined, attempt + 1);
@@ -503,7 +583,16 @@ export class Tabs extends Workspace<Tab> {
     this.changed();
   }
   fail(t: Tab, error: string) {
-    t.error = error;
+    // Only when the request itself was stopped. A listed site opened at the
+    // owner's own risk can fail for an ordinary reason.
+    const reason =
+      /^(-20|ERR_BLOCKED_BY_CLIENT)$/.test(error) &&
+      threat(URL.parse(t.url)?.hostname ?? "");
+    t.error = reason
+      ? reason === "phishing"
+        ? "HLS Shield · Адрес в списке фишинга"
+        : "HLS Shield · Источник программ-вымогателей"
+      : error;
     if (t === this.active) this.layout();
     this.changed();
   }
@@ -539,6 +628,11 @@ export class Tabs extends Workspace<Tab> {
       },
     });
     const w = view.webContents;
+    const contentsId = w.id;
+    w.once("destroyed", () => {
+      for (const [key, id] of this.ctx.busyRequests)
+        if (id === contentsId) this.ctx.busyRequests.delete(key);
+    });
     this.bind(w);
     this.ctx.network.metrics.bind(w);
     w.on("did-start-navigation", (e) => {
@@ -566,6 +660,21 @@ export class Tabs extends Workspace<Tab> {
     const sync = () => {
       if (valid()) this.changed();
     };
+    t.sleep = new TabSleep(w, this.ctx, sync);
+    t.translation = new PageTranslation(
+      w,
+      () =>
+        valid() &&
+        this.visible &&
+        this.active === t &&
+        !this.deep &&
+        !t.sleep?.frozen &&
+        !this.win.isMinimized(),
+      (status) => {
+        if (valid() && this.active === t && this.visible)
+          this.win.webContents.send("ui", "translationStatus", status);
+      },
+    );
     w.setWebRTCIPHandlingPolicy(webRtcPolicy);
     this.ctx.stopped.set(w, (reason) => {
       if (!valid()) return;
@@ -683,6 +792,45 @@ export class Tabs extends Workspace<Tab> {
       if (main) visited(url, true);
     });
     w.on("did-finish-load", () => {
+      const options = profile.settings;
+      if (!valid() || !web(w.getURL()) || this.deep || t.error) return;
+      if (
+        connection(w.getURL())?.suspicious &&
+        this.visible &&
+        this.active === t
+      )
+        this.win.webContents.send(
+          "ui",
+          "notice",
+          profile.translate(
+            "HLS Shield · Смешение алфавитов в адресе. Проверьте домен.",
+          ),
+        );
+      if (options.translateLanguages || options.translateSites) {
+        const here = w.getURL();
+        void detect(w)
+          .then((from) => {
+            const to = options.translationTarget;
+            if (
+              valid() &&
+              w.getURL() === here &&
+              from &&
+              from !== to &&
+              (to === "en" || to === "ru") &&
+              (options.translateLanguages.split(",").includes(from) ||
+                options.translateSites
+                  .split(",")
+                  .includes(new URL(here).hostname))
+            )
+              return t.translation?.begin(from, to);
+          })
+          .catch(() => {
+            if (valid())
+              this.win.webContents.send("ui", "translationStatus", "error");
+          });
+      }
+    });
+    w.on("did-finish-load", () => {
       if (!valid() || !web(t.url) || t.error || w.getURL() !== t.url) return;
       t.title = pageTitle(t.url, w.getTitle());
       updateTitle();
@@ -691,17 +839,16 @@ export class Tabs extends Workspace<Tab> {
     w.on("did-fail-load", (_, code, reason, url, main) => {
       if (!valid() || !main || code === -3) return;
       if (reason === "ERR_NETWORK_CHANGED") this.ctx.network.signal("change");
+      else this.ctx.network.smart.failure(category(reason));
       if (web(url) && t.url !== url) {
         t.url = url;
         t.title = this.knownTitle(url);
       }
       this.fail(
         t,
-        code === -20 && dangerous(url)
-          ? "Сайт находится в списке мошеннических или вредоносных"
-          : this.ctx.refused.has(URL.parse(url)?.hostname ?? "")
-            ? "Защищённый сайт ответил чужим сертификатом. Соединение остановлено."
-            : reason || String(code),
+        this.ctx.refused.has(URL.parse(url)?.hostname ?? "")
+          ? "Защищённый сайт ответил чужим сертификатом. Соединение остановлено."
+          : reason || String(code),
       );
     });
     w.on("render-process-gone", (_, d) => {
@@ -753,9 +900,11 @@ export class Tabs extends Workspace<Tab> {
           group,
           pinned,
           muted,
+          sleep,
           sleeping,
         }) => ({
-          sleeping,
+          sleeping: !!sleep?.frozen || !!sleeping,
+          loaded: !!view,
           group,
           pinned,
           muted,

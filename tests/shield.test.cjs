@@ -10,6 +10,7 @@ const {
   sameSite,
   withoutMarks,
   browserAgent,
+  connection,
   dangerous,
 } = require("../dist/shield");
 const { localHost, LocalGuard } = require("../dist/local-network");
@@ -158,6 +159,7 @@ test.before(async () => {
     "aaa.test",
     "counter.example",
     "google-analytics.com",
+    "intranet",
     "mc.yandex.ru",
     "my.social.test",
     "zzz.test",
@@ -175,6 +177,7 @@ test("lists cover subdomains but not similar names or parents", () => {
     "www.google-analytics.com",
     "region1.google-analytics.com",
     "MC.yandex.ru.",
+    "intranet",
   ])
     assert.equal(listed("tracking", host), true, host);
   for (const host of [
@@ -184,6 +187,8 @@ test("lists cover subdomains but not similar names or parents", () => {
     "example",
     "",
     "com",
+    // A one-word entry is this very name, not everything under it.
+    "app.intranet",
   ])
     assert.equal(listed("tracking", host), false, host);
 });
@@ -231,6 +236,7 @@ test("counters, advertising and dangerous sites are stopped, the site itself is 
     tracking: 5,
     phishing: 2,
     ransomware: 1,
+    downloads: 0,
   });
   // The user may open a falsely listed site until the browser is closed.
   s.allow("https://evil.example/path");
@@ -248,6 +254,39 @@ test("the warning page names dangerous sites and only them", () => {
   assert.equal(dangerous("https://mc.yandex.ru/"), false);
   assert.equal(dangerous("https://shop.example/"), false);
   assert.equal(dangerous("not a url"), false);
+});
+
+test("a file is stopped when any address on its way is dangerous", () => {
+  const s = new Shield();
+  const from = (...urls) => s.download(urls);
+  assert.equal(from("https://shop.example/a", "https://cdn.example/a"), false);
+  // The list names evil.example, the file comes from its subdomain.
+  assert.equal(
+    from("https://shop.example/a", "https://dl.evil.example/a"),
+    true,
+  );
+  assert.equal(from("https://locker.test/a", "https://cdn.example/a"), true);
+  assert.equal(from("not a url"), false);
+  assert.equal(s.counts.downloads, 2);
+  // The owner has opened this site at their own risk.
+  s.allow("https://dl.evil.example/");
+  assert.equal(from("https://dl.evil.example/a"), false);
+  assert.equal(s.counts.downloads, 2);
+});
+test("an address that imitates another alphabet is noticed", () => {
+  const strange = (url) => connection(url)?.suspicious;
+  assert.equal(strange("https://sbеrbank.ru/"), true, "Cyrillic е");
+  assert.equal(strange("https://www.gοogle.com/"), true, "Greek ο");
+  assert.equal(strange("https://sberbank.ru/"), false);
+  assert.equal(strange("https://пример.рф/"), false);
+  assert.equal(strange("https://почта.example.com/"), false);
+  assert.equal(strange("file:///C:/a"), undefined);
+  assert.equal(strange("nonsense"), undefined);
+  assert.deepEqual(connection("http://a.example:8080/x?y"), {
+    origin: "http://a.example:8080",
+    https: false,
+    suspicious: false,
+  });
 });
 
 test("sites of one owner share a login, strangers do not", () => {

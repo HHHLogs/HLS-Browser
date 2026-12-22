@@ -114,3 +114,111 @@
     flex-basis: 110px;
   }
 }
+#smart-connect {
+  color: var(--blue);
+  position: relative;
+}
+#smart-connect[data-disabled="true"] {
+  color: var(--muted);
+}
+#smart-connect:is(:hover, [aria-expanded="true"]) {
+  background: var(--active);
+  box-shadow: var(--shine);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-turbo]) #smart-connect[aria-busy="true"] svg {
+    animation: checking 950ms ease-in-out infinite alternate;
+  }
+}
+@keyframes checking {
+  from {
+    opacity: 0.54;
+  }
+  to {
+    opacity: 1;
+    filter: drop-shadow(0 0 4px currentColor);
+  }
+}
+#drawer.smart-host {
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--soft);
+}
+#drawer[data-open="smart"] {
+  width: min(360px, calc(100vw - 100px));
+  max-height: 472px;
+  left: calc(var(--rail) + 14px);
+}
+#drawer.smart-host .drawer-content {
+  left: 0;
+  border-radius: inherit;
+}
+#drawer .smart-panel h1 {
+  margin: 0 0 15px;
+  letter-spacing: -0.5px;
+}
+.smart-switch,
+.smart-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.smart-switch {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: linear-gradient(115deg, var(--active), var(--field));
+  border: var(--hairline);
+  cursor: pointer;
+}
+.smart-switch span {
+  display: block;
+  font-size: 12px;
+  color: var(--blue);
+  margin-top: 4px;
+  font-weight: 500;
+}
+.smart-panel dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  margin: 12px 0 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.smart-panel :is(dt, dd) {
+  padding: 7px 0;
+  border-bottom: var(--hairline);
+}
+.smart-panel dt {
+  color: var(--muted);
+}
+.smart-panel dd {
+  margin: 0 0 0 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.smart-panel .connect > small {
+  padding: 2px 0 12px;
+  min-height: 48px;
+  font-size: 12px;
+}
+.smart-actions button {
+  flex: 1;
+  padding: 8px;
+  background: var(--hover);
+  border: var(--hairline);
+  border-radius: var(--small);
+}
+.smart-actions button:first-child {
+  color: var(--blue);
+  background: var(--active);
+}
+.smart-actions button:hover {
+  border-color: var(--blue);
+}
+#drawer.smart-host .drawer-close {
+  position: absolute;
+  right: 10px;
+  left: auto;
+  top: 10px;
+}

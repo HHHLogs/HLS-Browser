@@ -1,12 +1,12 @@
-import { Menu, type BrowserWindow } from "electron";
 import type { Link } from "./library";
 import type { Tabs } from "./tabs";
 import type { Context } from "./sessions";
 import { web } from "./navigation";
 import { exemptions, permissions } from "./permissions";
+import type { MenuItem } from "./menu";
 
 type Host = {
-  win: BrowserWindow;
+  readonly menus: { open(items: MenuItem[]): void };
   tabs: Tabs;
   readonly ctx: Context;
   readonly inPixel: boolean;
@@ -14,6 +14,7 @@ type Host = {
   run: (action: string, a?: unknown, b?: unknown) => void;
   send: (topic: string, data?: unknown) => void;
 };
+// What each menu contains. MenuHost draws it and calls the chosen action back.
 export class BrowserMenus {
   constructor(private host: Host) {}
   bookmarkMenu(link: Link) {
@@ -25,24 +26,22 @@ export class BrowserMenus {
       ["Копировать ссылку", "copyUrl"],
       ["Изменить закладку", "editBookmark"],
     ];
-    Menu.buildFromTemplate(
+    this.host.menus.open(
       commands.map(([label, action]) => ({
         label: this.host.tr(label),
         click: () => this.host.run(action, link.url),
       })),
-    ).popup({ window: this.host.win });
+    );
   }
   folderMenu(folder: string) {
     const links = this.host.ctx.profile.bookmarks.filter(
       (l) => l.folder === folder,
     );
     if (!links.length) return;
-    const items: Electron.MenuItemConstructorOptions[] = links
-      .slice(0, 100)
-      .map((link) => ({
-        label: link.title.slice(0, 90).replaceAll("&", "&&"),
-        click: () => this.host.run("go", link.url),
-      }));
+    const items: MenuItem[] = links.slice(0, 100).map((link) => ({
+      label: link.title.slice(0, 90),
+      click: () => this.host.run("go", link.url),
+    }));
     items.push(
       { type: "separator" },
       {
@@ -58,9 +57,9 @@ export class BrowserMenus {
         click: () => this.host.run("bookmarks"),
       },
     );
-    Menu.buildFromTemplate(items).popup({ window: this.host.win });
+    this.host.menus.open(items);
   }
-  menu(night: boolean) {
+  menu() {
     const items = [
       ["new", "Новая вкладка", "Ctrl+T"],
       ...(!this.host.inPixel ? [["window", "Новое окно", "Ctrl+N"]] : []),
@@ -98,7 +97,7 @@ export class BrowserMenus {
       ["connectSettings", "HLS Connect", ""],
       ["settings", "Настройки", "Ctrl+,"],
     ];
-    if (!this.host.tabs.current && (this.host.inPixel || night)) {
+    if (!this.host.tabs.current) {
       this.host.send(
         "nightMenu",
         items.map(([action, label, shortcut]) => [
@@ -109,15 +108,13 @@ export class BrowserMenus {
       );
       return;
     }
-    const list: Electron.MenuItemConstructorOptions[] = items.map(
-      ([action, label, accelerator]) => ({
-        label: this.host.tr(label),
-        accelerator: accelerator || undefined,
-        enabled: action !== "find" || !this.host.tabs.active.error,
-        click: () => this.host.run(action),
-      }),
-    );
-    if (this.host.tabs.current)
+    const list: MenuItem[] = items.map(([action, label, accelerator]) => ({
+      label: this.host.tr(label),
+      accelerator: accelerator || undefined,
+      enabled: action !== "find" || !this.host.tabs.active.error,
+      click: () => this.host.run(action),
+    }));
+    if (!this.host.tabs.active.error)
       list.splice(
         list.findIndex((i) => i.accelerator === "Ctrl+F"),
         0,
@@ -131,46 +128,47 @@ export class BrowserMenus {
         },
         this.siteMenu(),
       );
-    Menu.buildFromTemplate(list).popup({ window: this.host.win });
+    this.host.menus.open(list);
   }
-  siteItems(origin: string): Electron.MenuItemConstructorOptions[] {
+  siteItems(origin: string): MenuItem[] {
     const ctx = this.host.ctx;
     const p = ctx.profile;
     const secure = origin.startsWith("https:");
-    const options: Electron.MenuItemConstructorOptions[] = [
-      ...permissions,
-      ...exemptions,
-    ].map((key, i) => ({
-      type: "checkbox",
-      enabled: secure,
-      label: this.host.tr(
-        [
-          "Уведомления",
-          "Камера и микрофон",
-          "Геолокация",
-          "Доступ к программам на этом компьютере",
-          "Разрешить рекламу и счётчики",
-        ][i],
-      ),
-      checked: secure && !!p.grants[origin]?.includes(key),
-      click: (item) => {
-        if (
-          !secure ||
-          this.host.ctx !== ctx ||
-          this.host.tabs.active.error ||
-          this.host.tabs.current?.isLoadingMainFrame() ||
-          URL.parse(this.host.tabs.current?.getURL() || "")?.origin !== origin
-        )
-          return;
-        const list = new Set(p.grants[origin] ?? []);
-        if (item.checked) list.add(key);
-        else list.delete(key);
-        if (list.size) p.grants[origin] = [...list];
-        else delete p.grants[origin];
-        this.host.ctx.update("settings");
-        this.host.send("notice", "Обновите страницу для применения разрешений");
-      },
-    }));
+    const options: MenuItem[] = [...permissions, ...exemptions].map(
+      (key, i) => ({
+        type: "checkbox",
+        enabled: secure,
+        label: this.host.tr(
+          [
+            "Уведомления",
+            "Камера и микрофон",
+            "Геолокация",
+            "Доступ к программам на этом компьютере",
+            "Разрешить рекламу и счётчики",
+          ][i],
+        ),
+        checked: secure && !!p.grants[origin]?.includes(key),
+        click: () => {
+          if (
+            !secure ||
+            this.host.ctx !== ctx ||
+            this.host.tabs.active.error ||
+            this.host.tabs.current?.isLoadingMainFrame() ||
+            URL.parse(this.host.tabs.current?.getURL() || "")?.origin !== origin
+          )
+            return;
+          const list = new Set(p.grants[origin] ?? []);
+          if (!list.delete(key)) list.add(key);
+          if (list.size) p.grants[origin] = [...list];
+          else delete p.grants[origin];
+          this.host.ctx.update("settings");
+          this.host.send(
+            "notice",
+            "Обновите страницу для применения разрешений",
+          );
+        },
+      }),
+    );
     const { blocked, stopped } = this.host.tabs.active;
     return [
       { label: origin, enabled: false },
@@ -222,7 +220,7 @@ export class BrowserMenus {
       },
     ];
   }
-  siteMenu(): Electron.MenuItemConstructorOptions {
+  siteMenu(): MenuItem {
     const url = web(this.host.tabs.current?.getURL() || "");
     const enabled =
       !!url &&
@@ -236,8 +234,18 @@ export class BrowserMenus {
     };
   }
   tab(x: Tabs, tab: Tabs["items"][number]) {
-    const win = this.host.win;
-    Menu.buildFromTemplate([
+    this.host.menus.open([
+      ...(tab.view && tab !== x.active && !tab.error
+        ? [
+            {
+              label: this.host.tr(
+                tab.sleep?.frozen ? "Разбудить вкладку" : "Усыпить вкладку",
+              ),
+              glyph: "moon",
+              click: () => this.host.run("tabSleep", tab.id),
+            },
+          ]
+        : []),
       {
         label: this.host.tr(tab.pinned ? "Открепить" : "Закрепить"),
         click: () => this.host.run("pin", tab.id),
@@ -291,7 +299,6 @@ export class BrowserMenus {
         click: () => this.host.run("others", tab.id),
       },
       { label: this.host.tr("Закрыть вкладку"), click: () => x.close(tab) },
-    ]).popup({ window: win });
-    return;
+    ]);
   }
 }

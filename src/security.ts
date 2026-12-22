@@ -61,7 +61,7 @@ export function connectionLabel(
     if (error === "-206") return "Сертификат отозван";
     if (/^-2\d\d$/.test(error)) return "Ошибка TLS";
     if (error.startsWith("Защищённый сайт")) return "Чужой сертификат";
-    if (error.startsWith("Сайт находится в списке")) return "Опасный сайт";
+    if (error.startsWith("HLS Shield ·")) return "Опасный сайт";
     if (error.includes("ERR_CERT_DATE_INVALID")) return "Ошибка срока действия";
     if (error.includes("ERR_CERT_COMMON_NAME_INVALID"))
       return "Имя не совпадает";

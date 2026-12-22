@@ -245,21 +245,20 @@ function pixelOptions() {
 function editGroup(tab) {
   const d = el("dialog"),
     form = el("form"),
-    input = el("input"),
-    list = el("datalist");
-  list.id = "group-names";
-  input.setAttribute("list", list.id);
+    input = el("input");
   input.value = tab.group;
   input.maxLength = 24;
   input.placeholder = tr("Без группы");
-  for (const name of new Set(state.tabs.map((t) => t.group).filter(Boolean)))
-    list.append(new Option(name));
+
   const label = el("label", tr("Группа"));
   label.append(input);
   const cancel = button(tr("Отмена"), () => d.close());
   cancel.type = "button";
   const ok = button(tr("Сохранить"), null, "primary");
-  form.append(label, list, cancel, ok);
+  nameOptions(input, [
+    ...new Set(state.tabs.map((t) => t.group).filter(Boolean)),
+  ]);
+  form.append(label, cancel, ok);
   d.append(form);
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -553,11 +552,14 @@ class PixelEffects {
   assemble(node) {
     if (!this.live) return;
     node.classList.add("assemble");
-    node.addEventListener(
-      "animationend",
-      () => node.classList.remove("assemble"),
-      { once: true },
-    );
+    const finish = (e) => {
+      if (e.target !== node) return;
+      node.classList.remove("assemble");
+      node.removeEventListener("animationend", finish);
+      node.removeEventListener("animationcancel", finish);
+    };
+    node.addEventListener("animationend", finish);
+    node.addEventListener("animationcancel", finish);
   }
   shatter(ghost, r) {
     if (!this.live) {
@@ -583,6 +585,7 @@ class PixelEffects {
     this.untrace();
     this.lamp = null;
     clearTimeout(this.timer);
+    this.timer = undefined;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     document.documentElement.style.removeProperty("--edge-light");

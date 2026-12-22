@@ -4,12 +4,14 @@ import type { Profile } from "./settings";
 import { withoutMarks, type Reason, type Shield } from "./shield";
 
 export type Stopped = Reason | "local";
-type Raw = {
+export type Raw = {
+  id: number;
   url: string;
   method: string;
   resourceType: string;
   initiatorOrigin?: string;
   webContents?: WebContents;
+  webContentsId?: number;
 };
 const everything = { urls: ["<all_urls>"] };
 const unshielded = {
@@ -41,7 +43,7 @@ export function installShield(
   profile: Pick<Profile, "grants" | "settings">,
   shield: Shield,
   trust: { httpsOnly(url: string): string },
-  report: (page: WebContents | undefined, reason: Stopped, url: string) => void,
+  report: (raw: Raw, reason?: Stopped) => void,
 ) {
   const local = new LocalGuard(async (host) => {
     // With a proxy the name must not be looked up past it.
@@ -62,7 +64,7 @@ export function installShield(
   session.webRequest.onBeforeRequest(everything, (raw, answer) => {
     const d = describe(raw);
     const stop = (reason: Stopped) => {
-      report(raw.webContents, reason, raw.url);
+      report(raw, reason);
       answer({ cancel: true });
     };
     const reason = shield.decide(d, prefs(d));
@@ -75,6 +77,7 @@ export function installShield(
         d.method === "GET" &&
         profile.settings.blockTrackers &&
         withoutMarks(d.url);
+      report(raw);
       answer(clean ? { redirectURL: clean } : {});
     };
     if (d.initiatorOrigin !== undefined && granted(d, "localPrograms"))

@@ -87,13 +87,20 @@ export const items = {
     },
   },
   3: {
-    title: "Проверить всё автоматически (около 10 минут)",
+    title: "Проверить всё автоматически (около 15 минут)",
     run() {
       prepare();
       console.log("\nБудут открываться и закрываться окна. Не трогайте их.\n");
       const explain =
         "Проверка нашла ошибку. Первая строка со словом «not ok» или «Error» выше говорит, какая именно.";
-      for (const step of ["test", "run test:tls", "run smoke:tls", "run smoke"])
+      for (const step of [
+        "test",
+        "run test:tls",
+        "run smoke:tls",
+        "run smoke",
+        "run test:features",
+        "run test:ui",
+      ])
         npm(step, explain);
       return "Все проверки пройдены.";
     },

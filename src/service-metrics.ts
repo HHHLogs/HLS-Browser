@@ -1,3 +1,4 @@
+import { adapters } from "./services";
 import type {
   Session,
   WebContents,
@@ -8,11 +9,14 @@ import { category, serviceFor, type Service } from "./connect";
 
 // Runs in an isolated Chromium world on YouTube only. Use capture so a video
 // replaced during a same-document navigation doesn't need a MutationObserver.
-export function observePlayback() {
+export function observePlayback(turbo = false) {
   const scope = globalThis as typeof globalThis & {
     hlsPlayback?: () => object;
+    hlsStop?: () => void;
   };
-  if (scope.hlsPlayback) return;
+  scope.hlsStop?.();
+  const controller = new AbortController();
+  let latestMbps: number | undefined;
   let video: HTMLVideoElement | undefined;
   let start: number | undefined,
     first: number | undefined,
@@ -31,6 +35,7 @@ export function observePlayback() {
     video = target;
     start = first = stall = playing = undefined;
     playTime = 0;
+    latestMbps = undefined;
     stops = buffered = bytes = duration = 0;
   };
   const finish = (time: number) => {
@@ -78,30 +83,85 @@ export function observePlayback() {
     "emptied",
     "error",
   ])
-    document.addEventListener(event, handle, true);
+    document.addEventListener(event, handle, {
+      capture: true,
+      signal: controller.signal,
+    });
   // Chromium masks cross-origin sizes unless Timing-Allow-Origin permits them.
-  new PerformanceObserver((entries) => {
-    for (const entry of entries.getEntries() as PerformanceResourceTiming[]) {
-      if (
-        !entry.transferSize ||
-        !entry.encodedBodySize ||
-        entry.responseEnd <= entry.responseStart
-      )
-        continue;
-      const host = URL.parse(entry.name)?.hostname;
-      if (host?.endsWith(".googlevideo.com")) {
-        bytes += entry.encodedBodySize;
-        duration += entry.responseEnd - entry.responseStart;
-      }
-    }
-  }).observe({ type: "resource", buffered: true });
+  const observer = turbo
+    ? undefined
+    : new PerformanceObserver((entries) => {
+        for (const entry of entries.getEntries() as PerformanceResourceTiming[]) {
+          if (
+            !entry.transferSize ||
+            !entry.encodedBodySize ||
+            entry.responseEnd <= entry.responseStart
+          )
+            continue;
+          const host = URL.parse(entry.name)?.hostname;
+          if (host?.endsWith(".googlevideo.com")) {
+            if (
+              entry.encodedBodySize >= 65536 &&
+              entry.responseEnd - entry.responseStart >= 100
+            )
+              latestMbps =
+                Math.round(
+                  (entry.encodedBodySize * 0.08) /
+                    (entry.responseEnd - entry.responseStart),
+                ) / 10;
+            bytes += entry.encodedBodySize;
+            duration += entry.responseEnd - entry.responseStart;
+          }
+        }
+      });
+  observer?.observe({ type: "resource" });
+  scope.hlsStop = () => {
+    controller.abort();
+    observer?.disconnect();
+    delete scope.hlsPlayback;
+    delete scope.hlsStop;
+  };
+  const current = document.querySelector("video");
+  if (current && !current.paused && !current.ended) {
+    video = current;
+    if (current.readyState >= 3) playing = performance.now();
+  }
   scope.hlsPlayback = () => {
     const v = video?.isConnected ? video : document.querySelector("video");
     if (!v) return {};
     const quality = v.getVideoPlaybackQuality?.();
     const activeMs =
       playTime + (playing === undefined ? 0 : performance.now() - playing);
+    const waitingMs = stall === undefined ? 0 : performance.now() - stall;
+    const startupMs =
+      start === undefined || first !== undefined
+        ? 0
+        : performance.now() - start;
+    let ahead = 0;
+    const ranges = v.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= v.currentTime && ranges.end(i) >= v.currentTime) {
+        ahead = Math.round((ranges.end(i) - v.currentTime) * 10) / 10;
+        break;
+      }
+    }
+    const source = Array.from(v.querySelectorAll("source")).find(
+      (x) => x.src === v.currentSrc,
+    );
+    const codec = source?.type.match(
+      /codecs=["']?(av01|avc1|vp09|vp9|hvc1|hev1)\b/i,
+    )?.[1];
     return {
+      player: true,
+      waitingMs: Math.round(Math.max(waitingMs, startupMs)),
+      latestMbps,
+      codec,
+      ready: v.readyState,
+      ahead,
+      paused: v.paused,
+      stalling: stall !== undefined,
+      activeMs: Math.round(activeMs),
+      playing: playing !== undefined && !v.paused && !v.ended,
       width: v.videoWidth,
       height: v.videoHeight,
       firstMs: first === undefined ? undefined : Math.round(first),
@@ -125,14 +185,19 @@ export function observePlayback() {
 }
 
 const world = 1208;
-const playbackCode =
-  'if (["www.youtube.com","youtube.com","m.youtube.com"].includes(location.hostname) && location.protocol==="https:") (' +
+const playbackCode = (turbo: boolean) =>
+  "if (" +
+  JSON.stringify(adapters.youtube.pages) +
+  '.includes(location.hostname) && !location.port && location.protocol==="https:") (' +
   observePlayback.toString() +
-  ")()";
-const timingCode = `(()=>{
+  ")(" +
+  turbo +
+  ")";
+const timingCode = String.raw`(()=>{
  const n=performance.getEntriesByType("navigation")[0];
  const ms=value=>value>0?Math.round(value):undefined;
  return {
+   protocol:/^(http\/1\.[01]|h2|h3(-[0-9]+)?)$/.test(n?.nextHopProtocol)?n.nextHopProtocol:undefined,
    connectionMs:n&&ms(n.connectEnd-n.connectStart),
    tlsMs:n?.secureConnectionStart?ms(n.connectEnd-n.secureConnectionStart):undefined,
    headersMs:n&&ms(n.responseStart-n.requestStart),loadMs:n&&ms(n.loadEventEnd),
@@ -147,6 +212,10 @@ function sample(service: Service) {
     since: Date.now(),
     errors: 0,
     httpErrors: 0,
+    documentStatus: undefined as number | undefined,
+    mediaFailed: 0,
+    mediaBlocked: 0,
+    mediaDelivered: 0,
     wsOpened: 0,
     wsErrors: 0,
     issue: undefined as ReturnType<typeof category> | undefined,
@@ -159,26 +228,96 @@ function sample(service: Service) {
 }
 export class ServiceMetrics {
   private samples = new Map<number, Sample>();
-  constructor(private session: Session) {
+  private pages = new Map<number, WebContents>();
+  private enabled = true;
+  private video = false;
+  private turbo = false;
+  private revision = 0;
+  private observe(page: WebContents) {
+    if (page.isDestroyed() || serviceFor(page.getURL()) !== "youtube") return;
+    void page
+      .executeJavaScriptInIsolatedWorld(world, [
+        {
+          code:
+            this.enabled && this.video
+              ? playbackCode(this.turbo)
+              : "globalThis.hlsStop?.()",
+        },
+      ])
+      .catch(() => {});
+  }
+  configure(enabled: boolean, video: boolean, turbo: boolean) {
+    if (
+      this.enabled === enabled &&
+      this.video === video &&
+      this.turbo === turbo
+    )
+      return;
+    const previous = this.video && this.enabled;
+    this.revision++;
+    this.enabled = enabled;
+    this.video = video;
+    this.turbo = turbo;
+    for (const [id, page] of this.pages) {
+      if (page.isDestroyed()) continue;
+      const service = serviceFor(page.getURL());
+      if (enabled && service) {
+        if (
+          !this.samples.has(id) ||
+          (service === "youtube" && previous !== (enabled && video))
+        )
+          this.samples.set(id, sample(service));
+      } else this.samples.delete(id);
+      if (previous || (enabled && video)) this.observe(page);
+    }
+  }
+  blocked(id: number | undefined) {
+    const item = id && this.samples.get(id);
+    if (item && this.video && item.service === "youtube") item.mediaBlocked++;
+  }
+  constructor(
+    private session: Session,
+    private failure: (error: ReturnType<typeof category>) => void = () => {},
+    finished?: (id: number) => void,
+  ) {
     // Never replace the AdBlock onBeforeRequest handler.
-    const filter = {
-      urls: [
-        "https://*.youtube.com/*",
-        "https://*.googlevideo.com/*",
-        "https://*.telegram.org/*",
-        "wss://*.telegram.org/*",
-      ],
+    const urls = Object.values(adapters).flatMap((a) => [...a.requests]);
+    const filter = { urls: finished ? ["<all_urls>"] : urls };
+    const rules = urls.map((pattern) => pattern.split("://*."));
+    const record = (
+      d: OnCompletedListenerDetails | OnErrorOccurredListenerDetails,
+    ) => {
+      finished?.(d.id);
+      if (!d.webContentsId || !this.samples.has(d.webContentsId)) return;
+      const url = URL.parse(d.url);
+      if (
+        url &&
+        rules.some(([scheme, tail]) => {
+          const host = tail.slice(0, -2);
+          return (
+            url.protocol === scheme + ":" &&
+            (url.hostname === host || url.hostname.endsWith("." + host))
+          );
+        })
+      )
+        this.record(d);
     };
-    session.webRequest.onErrorOccurred(filter, (d) => this.record(d));
-    session.webRequest.onCompleted(filter, (d) => this.record(d));
+    session.webRequest.onErrorOccurred(filter, record);
+    session.webRequest.onCompleted(filter, record);
   }
   private record(
     d: OnCompletedListenerDetails | OnErrorOccurredListenerDetails,
   ) {
     const item = d.webContentsId && this.samples.get(d.webContentsId);
     if (!item) return;
+    const media =
+      item.service === "youtube" &&
+      (d.resourceType === "media" ||
+        /^https:\/\/(?:[\w-]+\.)*googlevideo\.com\//i.test(d.url));
+    if (media && !this.video) return;
     const socket = d.resourceType === "webSocket";
     const status = "statusCode" in d ? d.statusCode : undefined;
+    if (d.resourceType === "mainFrame") item.documentStatus = status;
     if (status === undefined || status >= 400) {
       if (status === undefined) {
         if (
@@ -188,17 +327,21 @@ export class ServiceMetrics {
           return;
         item.errors++;
         item.issue = category(d.error);
+        if (socket || media || d.resourceType === "mainFrame")
+          this.failure(item.issue);
         item.interruptedAt ??= Date.now();
       } else {
         item.httpErrors++;
         item.lastStatus = status;
       }
+      if (media) item.mediaFailed++;
       if (socket) {
         item.wsErrors++;
         item.socketInterruptedAt ??= Date.now();
       }
     } else if (!d.fromCache) {
       const now = Date.now();
+      if (media && status >= 200 && status < 300) item.mediaDelivered++;
       if (socket && status === 101) {
         item.wsOpened++;
         if (item.socketInterruptedAt) {
@@ -220,9 +363,10 @@ export class ServiceMetrics {
   }
   bind(page: WebContents) {
     const id = page.id;
+    this.pages.set(id, page);
     const reset = (url: string) => {
       const service = serviceFor(url);
-      if (service) this.samples.set(id, sample(service));
+      if (this.enabled && service) this.samples.set(id, sample(service));
       else this.samples.delete(id);
     };
     page.on("did-start-navigation", (e) => {
@@ -232,14 +376,16 @@ export class ServiceMetrics {
       if (this.samples.get(id)?.service !== serviceFor(url)) reset(url);
     });
     page.on("dom-ready", () => {
-      if (serviceFor(page.getURL()) === "youtube")
-        void page
-          .executeJavaScriptInIsolatedWorld(world, [{ code: playbackCode }])
-          .catch(() => {});
+      if (this.enabled && this.video) this.observe(page);
     });
-    page.once("destroyed", () => this.samples.delete(id));
+    page.once("destroyed", () => {
+      this.pages.delete(id);
+      this.samples.delete(id);
+    });
   }
   async read(page: WebContents) {
+    if (!this.enabled || page.isDestroyed?.()) return;
+    const revision = this.revision;
     const id = page.id,
       s = this.samples.get(id);
     if (
@@ -261,7 +407,18 @@ export class ServiceMetrics {
         .catch(() => undefined),
     ]);
     clearTimeout(timer);
-    if (!metrics || this.samples.get(id) !== s) return;
+    if (revision !== this.revision || !metrics || this.samples.get(id) !== s)
+      return;
+    if (
+      this.video &&
+      s.service === "youtube" &&
+      metrics.waitingMs >= 8000 &&
+      metrics.ahead < 1 &&
+      !metrics.paused &&
+      !metrics.mediaError
+    ) {
+      this.failure("timeout");
+    }
     const {
       service,
       since,
@@ -277,6 +434,11 @@ export class ServiceMetrics {
     } = s;
     return {
       service,
+      measuredAt: Date.now(),
+      documentStatus: s.documentStatus,
+      mediaFailed: s.mediaFailed,
+      mediaBlocked: s.mediaBlocked,
+      mediaDelivered: s.mediaDelivered,
       seconds: Math.round((Date.now() - since) / 1000),
       errors,
       httpErrors,
@@ -291,6 +453,8 @@ export class ServiceMetrics {
     };
   }
   dispose() {
+    this.configure(false, false, false);
+    this.pages.clear();
     this.samples.clear();
     this.session.webRequest.onErrorOccurred(null);
     this.session.webRequest.onCompleted(null);

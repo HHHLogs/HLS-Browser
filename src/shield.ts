@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
+import { domainToUnicode } from "node:url";
 import type { RequestDetails } from "./local-network";
 import type { Settings } from "./settings";
 
@@ -54,6 +55,8 @@ function contains(list: string, host: string) {
 // The host itself and every parent with at least two labels.
 function family(hostname: string) {
   const labels = hostname.toLowerCase().replace(/\.$/, "").split(".");
+  // A name of one word stands for itself, never for a whole zone like "com".
+  if (labels.length === 1) return labels;
   return labels.slice(0, -1).map((_, i) => labels.slice(i).join("."));
 }
 export function listed(kind: Kind, hostname: string) {
@@ -61,9 +64,27 @@ export function listed(kind: Kind, hostname: string) {
   return !!list && family(hostname).some((host) => contains(list, host));
 }
 
+export function threat(hostname: string) {
+  if (listed("phishing", hostname)) return "phishing";
+  if (listed("ransomware", hostname)) return "ransomware";
+}
 export function dangerous(url: string) {
-  const host = URL.parse(url)?.hostname ?? "";
-  return listed("phishing", host) || listed("ransomware", host);
+  return !!threat(URL.parse(url)?.hostname ?? "");
+}
+
+// What the address itself says. A word that mixes Latin with Cyrillic or Greek
+// letters looks like a known name and leads elsewhere.
+export function connection(url: string) {
+  const u = URL.parse(url);
+  if (!u || !["http:", "https:"].includes(u.protocol)) return;
+  const suspicious = domainToUnicode(u.hostname)
+    .split(".")
+    .some(
+      (label) =>
+        /[a-z]/i.test(label) &&
+        /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(label),
+    );
+  return { origin: u.origin, https: u.protocol === "https:", suspicious };
 }
 
 // Suffixes under which different people register names. Not the complete
@@ -116,11 +137,12 @@ export function sameSite(a: string, b: string) {
 }
 
 export class Shield {
-  counts: Record<Reason, number> = {
+  counts: Record<Reason | "downloads", number> = {
     ads: 0,
     tracking: 0,
     phishing: 0,
     ransomware: 0,
+    downloads: 0,
   };
   private allowed = new Set<string>();
   // Until the browser is closed: a falsely listed site must stay reachable.
@@ -135,8 +157,8 @@ export class Shield {
     const target = URL.parse(url);
     if (!target || this.allowed.has(target.hostname)) return;
     const host = target.hostname;
-    if (listed("phishing", host)) return "phishing";
-    if (listed("ransomware", host)) return "ransomware";
+    const danger = threat(host);
+    if (danger) return danger;
     if (resourceType === "mainFrame") return;
     const page = URL.parse(top)?.hostname;
     if (page === host) return;
@@ -154,6 +176,15 @@ export class Shield {
     const reason = this.classify(details, prefs);
     if (reason) this.counts[reason]++;
     return reason;
+  }
+  // The whole redirect chain: a file often comes from another address.
+  download(urls: string[]) {
+    const blocked = urls.some((url) => {
+      const host = URL.parse(url)?.hostname ?? "";
+      return !this.allowed.has(host) && !!threat(host);
+    });
+    if (blocked) this.counts.downloads++;
+    return blocked;
   }
   private foreign(details: RequestDetails, prefs: Prefs) {
     if (!prefs.blockCookies || details.resourceType === "mainFrame")

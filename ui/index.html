@@ -17,6 +17,8 @@
     <link rel="stylesheet" href="personal.css" />
     <link rel="stylesheet" href="connect.css" />
     <link rel="stylesheet" href="security.css" />
+    <link rel="stylesheet" href="controls.css" />
+    <link rel="stylesheet" href="features.css" />
   </head>
   <body class="booting">
     <header>
@@ -32,6 +34,13 @@
         title="Новая вкладка (Ctrl+T)"
       ></button>
       <div class="drag"></div>
+      <button
+        id="hls-tools"
+        data-action="featureMenu"
+        data-icon="panels-top-left"
+        aria-haspopup="menu"
+        title="Инструменты HLS"
+      ></button>
       <button
         id="turbo"
         data-icon="zap"
@@ -86,6 +95,29 @@
         title="Вперёд"
       ></button>
       <button data-action="reload" id="reload" title="Обновить"></button>
+      <button
+        id="smart-connect"
+        title="HLS Connect"
+        aria-controls="drawer"
+        aria-expanded="false"
+      >
+        <svg
+          aria-hidden="true"
+          width="21"
+          height="21"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M2 9a14 14 0 0 1 20 0M5.4 12.5a9.4 9.4 0 0 1 13.2 0M9 16a4.4 4.4 0 0 1 6 0"
+          />
+          <circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
       <form id="address">
         <span data-icon="search" id="magnify"></span>
         <button
@@ -250,7 +282,7 @@
         ><button class="primary">Добавить</button>
       </form>
     </dialog>
-    <div id="popup" popover></div>
+    <div id="popup" role="menu" popover></div>
     <output hidden></output>
     <div id="fullscreen-strip" hidden>
       <span class="truncate"></span
@@ -301,6 +333,8 @@
     <script src="updates.js"></script>
     <script src="connect.js"></script>
     <script src="security.js"></script>
+    <script src="menu.js"></script>
+    <script src="features.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

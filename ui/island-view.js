@@ -22,8 +22,12 @@ railBridge.listen((config) => {
   root.style.setProperty("--full-height", config.height + "px");
   document.querySelector("#home").hidden = !config.home;
   for (const b of buttons) b.title = tr(b.dataset.label);
-  effects.instant =
+  const instant =
     matchMedia("(prefers-reduced-motion: reduce)").matches || config.turbo;
+  if (effects.instant !== instant) {
+    effects.instant = instant;
+    effects.dispatchEvent(new Event("change"));
+  }
   floating ??= createIsland(() => {});
   floating.setExpanded(!config.collapsed);
   if (effects.instant) floating.finish();

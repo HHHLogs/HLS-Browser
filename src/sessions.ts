@@ -6,7 +6,7 @@ import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
 import { Shield } from "./shield";
 import { TrustGuard, type TrustEvent } from "./trust-guard";
-import { installShield, type Stopped } from "./session-shield";
+import { installShield, type Raw, type Stopped } from "./session-shield";
 import type { GestureLog } from "./user-gesture";
 
 // The browser's own windows never need permissions, devices or downloads.
@@ -20,6 +20,8 @@ export function lockDown(s: Electron.Session) {
 
 export class Context {
   readonly session;
+  // Unfinished requests that must not be interrupted by sleep: id, page.
+  readonly busyRequests = new Map<number, number>();
   readonly downloads;
   readonly network;
   fullscreen = new WeakMap<
@@ -89,14 +91,41 @@ export class Context {
       profile,
       this.shield,
       this.trust,
-      (page, reason, url) => page && this.stopped.get(page)?.(reason, url),
+      (raw, reason) => this.watched(raw, reason),
     );
-    this.network = new NetworkEngine(s, () => {
-      for (const fn of this.listeners) fn("connect");
-    });
+    this.network = new NetworkEngine(
+      s,
+      () => {
+        for (const fn of this.listeners) fn("connect");
+      },
+      profile,
+      incognito,
+      (id) => this.busyRequests.delete(id),
+    );
     s.setDevicePermissionHandler(() => false);
     s.setDownloadPath(app.getPath("downloads"));
-    this.downloads = new Downloads(s, profile, () => this.update("downloads"));
+    this.downloads = new Downloads(
+      s,
+      profile,
+      () => this.update("downloads"),
+      this.shield,
+      () => {
+        for (const fn of this.listeners) fn("blockedDownload");
+      },
+    );
+  }
+  // Every decision of the shield passes here once.
+  private watched(raw: Raw, reason?: Stopped) {
+    if (reason) {
+      if (raw.resourceType === "media")
+        this.network.metrics.blocked(raw.webContentsId);
+      if (raw.webContents) this.stopped.get(raw.webContents)?.(reason, raw.url);
+    } else if (
+      raw.webContentsId &&
+      (!["GET", "HEAD", "OPTIONS"].includes(raw.method) ||
+        raw.resourceType === "xhr")
+    )
+      this.busyRequests.set(raw.id, raw.webContentsId);
   }
   update(page?: string, origin?: string) {
     this.profile.schedule(page);

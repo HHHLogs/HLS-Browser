@@ -11,6 +11,9 @@ class Page extends EventEmitter {
   isDestroyed() {
     return false;
   }
+  isCrashed() {
+    return false;
+  }
   loadFile() {
     return Promise.resolve();
   }

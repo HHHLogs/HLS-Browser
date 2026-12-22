@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import path from "node:path";
+import { profilesFrom } from "./network-profile";
 import type { Profile } from "./settings";
 import type { loadSnapshot } from "./profile-data";
 
@@ -14,6 +15,7 @@ export type Snapshot = Pick<
   | "shortcuts"
   | "grants"
   | "guarded"
+  | "networkProfiles"
   | "windows"
 > &
   Partial<Pick<Profile, "history" | "transfers">> & {
@@ -97,6 +99,7 @@ export class Storage {
       shortcuts: p.shortcuts,
       grants: p.grants,
       guarded: p.guarded,
+      networkProfiles: profilesFrom(p.networkProfiles),
       windows: p.windows,
     };
     if (!previous || delta.has("history")) snapshot.history = p.history;

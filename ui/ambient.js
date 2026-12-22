@@ -154,6 +154,7 @@ class AmbientController {
   stop() {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.timer);
+    this.timer = undefined;
     this.frame = 0;
     if (this.parent) {
       this.parent.onpointermove = null;

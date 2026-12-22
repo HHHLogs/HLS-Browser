@@ -88,6 +88,8 @@
     <Exec Command="call npm.cmd run test:tls" />
     <Exec Command="call npm.cmd run smoke:tls" />
     <Exec Command="call npm.cmd run smoke" />
+    <Exec Command="call npm.cmd run test:features" />
+    <Exec Command="call npm.cmd run test:ui" />
     <Message Importance="high" Text="HLS Browser: ALL TESTS PASSED" />
   </Target>
   <!-- Builds the program people will receive and checks that very program. -->

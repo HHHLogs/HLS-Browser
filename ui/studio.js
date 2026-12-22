@@ -53,7 +53,7 @@ function reorderable(node, type, id, move) {
 }
 function renderClock() {
   clearTimeout(clockTimer);
-  if (document.hidden) return;
+  if (effects.deep || document.hidden) return;
   const clock = document.querySelector(".home-clock");
   const calendar = document.querySelector(".home-calendar");
   const hero = document.querySelector(".hero-value");

@@ -278,7 +278,12 @@ export class ExtensionManager {
         await rm(dir, { recursive: true, force: true });
     }
   }
-  async command(win: BrowserWindow, action: string, folder: string) {
+  async command(
+    win: BrowserWindow,
+    action: string,
+    folder: string,
+    confirmRemoval: (name: string) => Promise<boolean>,
+  ) {
     if (this.busy) return;
     this.busy = true;
     try {
@@ -299,15 +304,7 @@ export class ExtensionManager {
           item.enabled = false;
         }
         if (action === "remove") {
-          const tr = (s: string) => this.profile.translate(s);
-          const choice = await dialog.showMessageBox(win, {
-            message: tr("Удалить расширение?"),
-            detail: item.name,
-            buttons: [tr("Отмена"), tr("Удалить")],
-            cancelId: 0,
-            defaultId: 0,
-          });
-          if (choice.response !== 1) return;
+          if (!(await confirmRemoval(item.name))) return;
           this.unload(folder);
           await rm(path.join(this.root, folder), {
             recursive: true,

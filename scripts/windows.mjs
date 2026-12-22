@@ -44,6 +44,7 @@ console.log(
     // Worker threads require a filesystem entry point and its local dependencies.
     asar: {
       unpack: "**/dist/{" + workerModules.join(",") + "}.js",
+      unpackDir: "dist/lingua",
     },
     prune: false,
     ignore: /^\/(?!dist(?:\/|$)|ui(?:\/|$)|package\.json$)/,

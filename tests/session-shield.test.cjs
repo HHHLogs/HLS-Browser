@@ -6,6 +6,7 @@ const { Shield } = require("../dist/shield");
 function setup({ grants = {}, settings = {}, proxy = "DIRECT", address } = {}) {
   const handlers = {},
     reports = [],
+    passed = [],
     calls = [];
   const webRequest = {};
   for (const name of [
@@ -41,7 +42,10 @@ function setup({ grants = {}, settings = {}, proxy = "DIRECT", address } = {}) {
     profile,
     shield,
     trust,
-    (page, reason, url) => reports.push([page, reason, url]),
+    (raw, reason) =>
+      reason
+        ? reports.push([raw.webContents, reason, raw.url])
+        : passed.push([raw.id, raw.url]),
   );
   const page = {
     isDestroyed: () => false,
@@ -61,7 +65,7 @@ function setup({ grants = {}, settings = {}, proxy = "DIRECT", address } = {}) {
         resolve,
       ),
     );
-  return { ask, reports, calls, page, handlers, dispose, shield };
+  return { ask, reports, passed, calls, page, handlers, dispose, shield };
 }
 
 test("a page is kept away from this computer unless its owner allows it", async () => {
@@ -167,6 +171,15 @@ test("cookie rules reach both directions; a closed tab does not break them", asy
     await ask("onBeforeSendHeaders", stranger, { requestHeaders }),
     { requestHeaders: { Accept: "*/*" } },
   );
+});
+test("sleep learns about each allowed request once, and never about a stopped one", async () => {
+  const { ask, passed, reports } = setup();
+  await ask("onBeforeRequest", "https://api.shop.example/save", { id: 5 });
+  assert.deepEqual(passed, [[5, "https://api.shop.example/save"]]);
+  await ask("onBeforeRequest", "https://ads.doubleclick.net/x", { id: 6 });
+  await ask("onBeforeRequest", "http://127.0.0.1/", { id: 7 });
+  assert.equal(passed.length, 1);
+  assert.equal(reports.length, 2);
 });
 test("disposal removes every rule", () => {
   const { handlers, dispose } = setup();

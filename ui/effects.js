@@ -2,7 +2,7 @@ const effects = new (class PerformanceManager extends EventTarget {
   media = matchMedia("(prefers-reduced-motion: reduce)");
   turbo = false;
   get instant() {
-    return this.turbo || this.media.matches || document.hidden;
+    return this.deep || this.turbo || this.media.matches || document.hidden;
   }
   constructor() {
     super();
