@@ -26,3 +26,26 @@ export function fullscreenOrigin(request: string, top: string, main: boolean) {
     ? url.origin
     : "";
 }
+
+// "Copy" buttons. Writing plain content is allowed to the focused page right
+// after a click, as in other browsers. Reading the clipboard never is.
+export function sanitizedClipboard(
+  permission: string,
+  request: string,
+  main: boolean,
+  page:
+    | Pick<Electron.WebContents, "getURL" | "isFocused" | "isDestroyed">
+    | null
+    | undefined,
+  gesture: { recent(): boolean } | null | undefined,
+) {
+  if (permission !== "clipboard-sanitized-write" || !main) return false;
+  if (!page || page.isDestroyed() || !page.isFocused()) return false;
+  const top = page.getURL();
+  return (
+    !!web(request) &&
+    !!web(top) &&
+    new URL(request).origin === new URL(top).origin &&
+    !!gesture?.recent()
+  );
+}

@@ -167,6 +167,7 @@ export class BrowserMenus {
         },
       }),
     );
+    const { blocked } = this.host.tabs.active;
     return [
       { label: origin, enabled: false },
       {
@@ -179,6 +180,17 @@ export class BrowserMenus {
             {
               label: this.host.tr("Просмотреть сертификат"),
               click: () => this.host.run("certificate", origin),
+            },
+          ]
+        : []),
+      ...(blocked
+        ? [
+            {
+              label:
+                this.host.tr("Открыть заблокированную вкладку") +
+                ": " +
+                new URL(blocked).host,
+              click: () => this.host.run("openBlocked", blocked),
             },
           ]
         : []),

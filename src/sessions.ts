@@ -3,7 +3,17 @@ import { session, app } from "electron";
 import { randomUUID } from "node:crypto";
 import { Downloads } from "./downloads";
 import { Profile } from "./settings";
-import { allowed, fullscreenOrigin } from "./permissions";
+import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
+import type { GestureLog } from "./user-gesture";
+
+// The browser's own windows never need permissions, devices or downloads.
+// Electron allows everything in a session that has no handlers.
+export function lockDown(s: Electron.Session) {
+  s.setPermissionCheckHandler(() => false);
+  s.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  s.setDevicePermissionHandler(() => false);
+  s.on("will-download", (e) => e.preventDefault());
+}
 
 export class Context {
   readonly session;
@@ -13,6 +23,7 @@ export class Context {
     Electron.WebContents,
     (origin: string) => Promise<boolean>
   >();
+  gestures = new WeakMap<Electron.WebContents, GestureLog>();
   listeners = new Set<(page?: string, origin?: string) => void>();
   constructor(
     readonly profile: Profile,
@@ -22,8 +33,16 @@ export class Context {
       incognito ? randomUUID() : "persist:hls",
       incognito ? { cache: false } : undefined,
     ));
-    s.setPermissionCheckHandler((wc, p, url) =>
-      allowed(profile.grants, url, p, wc?.getURL()),
+    const copying = (
+      wc: Electron.WebContents | null,
+      p: string,
+      url: string,
+      main: boolean,
+    ) => sanitizedClipboard(p, url, main, wc, wc && this.gestures.get(wc));
+    s.setPermissionCheckHandler(
+      (wc, p, url, d) =>
+        copying(wc, p, url, d.isMainFrame) ||
+        allowed(profile.grants, url, p, wc?.getURL()),
     );
     s.setPermissionRequestHandler((wc, p, cb, d) => {
       if (!wc || wc.isDestroyed()) return cb(false);
@@ -39,8 +58,9 @@ export class Context {
         return;
       }
       cb(
-        d.isMainFrame &&
-          allowed(profile.grants, d.requestingUrl, p, wc.getURL()),
+        copying(wc, p, d.requestingUrl, d.isMainFrame) ||
+          (d.isMainFrame &&
+            allowed(profile.grants, d.requestingUrl, p, wc.getURL())),
       );
     });
     const adHosts = [

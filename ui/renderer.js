@@ -790,9 +790,11 @@ function settings(grants, previous) {
       el("span", tr("Данные браузера")),
       ...["history", "cookies", "cache"].map((key, i) =>
         button(
-          [tr("Очистить историю"), tr("Удалить cookies"), tr("Очистить кеш")][
-            i
-          ],
+          [
+            tr("Очистить историю"),
+            tr("Удалить cookies и данные сайтов"),
+            tr("Очистить кеш"),
+          ][i],
           () => send("clear", key),
         ),
       ),

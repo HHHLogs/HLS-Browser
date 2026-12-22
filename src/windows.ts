@@ -19,7 +19,7 @@ import { type Updates } from "./updates";
 import { shortcut } from "./shortcuts";
 import { suggestions, type Suggestion } from "./suggestions";
 import { SuggestionView } from "./suggestion-view";
-import { clearSiteData } from "./site-data";
+import { clearSiteData, clearSitesData } from "./site-data";
 import { changeZoom } from "./zoom";
 import { exportPage, pageMenu } from "./page-actions";
 import { Fullscreen } from "./fullscreen";
@@ -1202,6 +1202,12 @@ export class Browser {
       case "openBackground":
         if (typeof a === "string" && web(a)) x.add(a, "home", false);
         return;
+      case "openBlocked":
+        if (t.blocked && t.blocked === a) {
+          t.blocked = undefined;
+          x.add(a);
+        }
+        return;
       case "openLink":
         if (typeof a === "string" && web(a)) {
           x.add(a);
@@ -1626,7 +1632,7 @@ export class Browser {
             a === "history"
               ? "Очистить всю историю посещений?"
               : a === "cookies"
-                ? "Удалить все cookies? Может потребоваться повторный вход."
+                ? "Удалить cookies и данные сайтов? Может потребоваться повторный вход."
                 : "Очистить кеш браузера?",
           ))
         )
@@ -1645,8 +1651,7 @@ export class Browser {
           p.icons = {};
           await p.flush();
         }
-        if (a === "cookies")
-          await ctx.session.clearStorageData({ storages: ["cookies"] });
+        if (a === "cookies") await clearSitesData(ctx.session);
         if (a === "cache") await ctx.session.clearCache();
         this.send("notice", "Данные удалены");
         break;

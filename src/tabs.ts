@@ -8,6 +8,8 @@ import { restorable } from "./privacy";
 import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
 import { connectionLabel } from "./security";
+import { webRtcPolicy } from "./startup-policy";
+import { guardPopups } from "./user-gesture";
 import { zoomFor } from "./zoom";
 import { trail, type Trail } from "./trail";
 import { Workspace } from "./workspace";
@@ -41,6 +43,7 @@ type Tab = TabOptions & {
   inactiveSince?: number;
   safeGet?: string;
   opener?: number;
+  blocked?: string;
   resume?: { direction: "back" | "forward"; trail: Trail };
 };
 type Closed = Omit<Tab, "view" | "error"> & {
@@ -528,8 +531,10 @@ export class Tabs extends Workspace<Tab> {
     this.ctx.network.metrics.bind(w);
     w.on("did-start-navigation", (e) => {
       if (e.isMainFrame) t.safeGet = undefined;
-      if (e.isMainFrame && !e.isSameDocument)
+      if (e.isMainFrame && !e.isSameDocument) {
+        t.blocked = undefined;
         this.ctx.network.recovery.cancel(w.id);
+      }
     });
     w.setAudioMuted(t.muted);
     const valid = () => t.view === view && !w.isDestroyed();
@@ -547,11 +552,28 @@ export class Tabs extends Workspace<Tab> {
     const sync = () => {
       if (valid()) this.changed();
     };
-    w.setWindowOpenHandler(({ url, disposition }) => {
-      if (valid() && web(url))
-        this.add(url, "home", disposition !== "background-tab");
-      return { action: "deny" };
-    });
+    w.setWebRTCIPHandlingPolicy(webRtcPolicy);
+    this.ctx.gestures.set(
+      w,
+      guardPopups(
+        w,
+        (url, background) => {
+          if (valid()) this.add(url, "home", !background);
+        },
+        (url) => {
+          if (!valid()) return;
+          t.blocked = url;
+          if (t === this.active && this.visible)
+            this.win.webContents.send(
+              "ui",
+              "notice",
+              this.ctx.profile.translate(
+                "Сайт пытался открыть новую вкладку без вашего нажатия. Она заблокирована.",
+              ),
+            );
+        },
+      ),
+    );
     w.on("will-navigate", (e) => {
       if (!web(e.url)) e.preventDefault();
     });

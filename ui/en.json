@@ -90,7 +90,6 @@
   "Восстанавливать окна и вкладки": "Restore windows and tabs",
   "Данные браузера": "Browsing data",
   "Очистить историю": "Clear history",
-  "Удалить cookies": "Delete cookies",
   "Очистить кеш": "Clear cache",
   "Разрешения запрещены по умолчанию. Управляйте ими через меню HTTPS-сайта. После отзыва перезагрузите сайт.": "Permissions are blocked by default. Manage them from the menu on HTTPS sites. Reload the page after revoking access.",
   "Отозвать": "Revoke",
@@ -288,7 +287,6 @@
   "Соединение по HTTPS": "HTTPS connection",
   "Удалить данные этого сайта": "Delete data for this site",
   "Удалить данные этого сайта и cookies связанного домена? Может потребоваться повторный вход.": "Delete this site's data and cookies for the related domain? You may need to sign in again.",
-  "Удалить все cookies? Может потребоваться повторный вход.": "Delete all cookies? You may need to sign in again.",
   "Сбросить разрешения": "Reset permissions",
   "Обновите страницу для применения разрешений": "Reload the page to apply permission changes",
   "Разрешить сайту открыть страницу на весь экран? Для выхода нажмите Esc.": "Allow this site to use fullscreen? Press Esc to exit.",
@@ -455,5 +453,8 @@
   "Вкладка выгружена": "Tab suspended",
   "Память": "Memory",
   "Выгружать неактивные вкладки через 30 минут": "Suspend inactive tabs after 30 minutes",
-  "При возврате страница загрузится заново. Состояние сайта может быть потеряно.": "The page reloads when selected. Site state may be lost."
+  "При возврате страница загрузится заново. Состояние сайта может быть потеряно.": "The page reloads when selected. Site state may be lost.",
+  "Удалить cookies и данные сайтов": "Delete cookies and site data",
+  "Сайт пытался открыть новую вкладку без вашего нажатия. Она заблокирована.": "The site tried to open a new tab without your click. It was blocked.",
+  "Открыть заблокированную вкладку": "Open the blocked tab"
 }

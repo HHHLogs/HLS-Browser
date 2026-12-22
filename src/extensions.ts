@@ -5,6 +5,7 @@ import {
   type Session,
   type Extension,
 } from "electron";
+import { webRtcPolicy } from "./startup-policy";
 import { extensionDigest } from "./extension-integrity";
 import { randomUUID } from "node:crypto";
 import {
@@ -208,6 +209,7 @@ export class ExtensionManager {
     });
     this.windows.set(key, win);
     win.on("closed", () => this.windows.delete(key));
+    win.webContents.setWebRTCIPHandlingPolicy(webRtcPolicy);
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (e) => {
       if (!e.url.startsWith(ext.url)) e.preventDefault();
