@@ -47,7 +47,8 @@ test("only a committed HTTPS document gets the HTTPS label", () => {
   }
   assert.deepEqual(inspectAuthorities(""), []);
 });
-test("suspension expires recovery jobs and never schedules TLS retries", async () => {
+test("suspension expires recovery jobs and never schedules TLS retries", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const q = new Recovery(() => true, [5], 20);
   let runs = 0;
   q.connection(true);
@@ -58,7 +59,7 @@ test("suspension expires recovery jobs and never schedules TLS retries", async (
   ].entries())
     q.schedule(i, key, 0, () => runs++);
   assert.equal(q.jobs.size, 1);
-  await wait(65);
+  t.mock.timers.tick(65);
   assert.equal(q.jobs.size, 0);
   assert.equal(runs, 0);
 });
@@ -302,18 +303,72 @@ test("idle tabs require opt-in, an eligible GET, no capture, no user activity an
   assert.equal(t.view, undefined);
 });
 
-test("a denied hard link preserves both existing and staged files", async (t) => {
+// FAT32, exFAT, some network shares and restricted sandboxes refuse hard links.
+function denyLinks(t, code = "EPERM") {
+  t.mock.method(require("node:fs/promises"), "link", async () => {
+    throw Object.assign(Error("test denial"), { code });
+  });
+}
+for (const code of ["EPERM", "ENOTSUP", "EISDIR", "ENOSYS"])
+  test("downloads get their real name without hard links: " + code, async (t) => {
+    const file = await temporary(t);
+    await writeFile(file, "new");
+    await writeFile(file + ".original", "old");
+    denyLinks(t, code);
+    const { publishDownload } = require("../dist/transfer");
+    const saved = await publishDownload(file, "profile.json.original");
+    assert.equal(saved, join(file, "..", "profile.json (1).original"));
+    assert.equal(await readFile(saved, "utf8"), "new");
+    assert.equal(await readFile(file + ".original", "utf8"), "old");
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+  });
+
+test("many simultaneous downloads without hard links never overwrite each other", async (t) => {
   const file = await temporary(t),
-    fs = require("node:fs/promises");
-  await writeFile(file, "new");
-  await writeFile(file + ".original", "old");
-  t.mock.method(fs, "link", async () => {
-    throw Object.assign(Error("test denial"), { code: "EPERM" });
+    dir = join(file, "..");
+  await writeFile(join(dir, "a.txt"), "original");
+  denyLinks(t);
+  const { publishDownload } = require("../dist/transfer");
+  const saved = await Promise.all(
+    Array.from({ length: 25 }, async (_, i) => {
+      const src = join(dir, "stage-" + i);
+      await writeFile(src, "body " + i);
+      return publishDownload(src, "a.txt");
+    }),
+  );
+  assert.equal(new Set(saved).size, 25);
+  assert.deepEqual(
+    await Promise.all(saved.map((f) => readFile(f, "utf8"))),
+    saved.map((_, i) => "body " + i),
+  );
+  assert.equal(await readFile(join(dir, "a.txt"), "utf8"), "original");
+  assert.equal((await readdir(dir)).length, 26);
+});
+
+test("a locked download keeps its staged file and leaves no empty placeholder", async (t) => {
+  const file = await temporary(t),
+    dir = join(file, "..");
+  await writeFile(file, "body");
+  denyLinks(t);
+  t.mock.method(require("node:fs/promises"), "rename", async () => {
+    throw Object.assign(Error("locked"), { code: "EBUSY" });
   });
   const { publishDownload } = require("../dist/transfer");
-  assert.equal(await publishDownload(file, "profile.json.original"), file);
-  assert.equal(await readFile(file, "utf8"), "new");
-  assert.equal(await readFile(file + ".original", "utf8"), "old");
+  assert.equal(await publishDownload(file, "report.pdf"), file);
+  assert.equal(await readFile(file, "utf8"), "body");
+  assert.deepEqual(await readdir(dir), ["profile.json"]);
+});
+
+test("a folder that refuses new names keeps the staged download", async (t) => {
+  const file = await temporary(t);
+  await writeFile(file, "body");
+  denyLinks(t);
+  t.mock.method(require("node:fs/promises"), "open", async () => {
+    throw Object.assign(Error("read-only"), { code: "EACCES" });
+  });
+  const { publishDownload } = require("../dist/transfer");
+  assert.equal(await publishDownload(file, "report.pdf"), file);
+  assert.equal(await readFile(file, "utf8"), "body");
 });
 
 test("concurrent download names under exclusive creation semantics", async (t) => {

@@ -1,4 +1,4 @@
-import { link, unlink } from "node:fs/promises";
+import { link, open, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 
 export type Transfer = {
@@ -27,24 +27,47 @@ export function summary(items: Transfer[]) {
   };
 }
 
+const code = (e: unknown) => (e as NodeJS.ErrnoException).code;
+
+// Reserve a free name with an empty file, then replace that reservation.
+// Used where hard links are unavailable (FAT32, exFAT, some network folders).
+async function reserveAndMove(source: string, dest: string) {
+  await (await open(dest, "wx")).close();
+  try {
+    await rename(source, dest);
+  } catch (e) {
+    await unlink(dest).catch(() => {});
+    throw e;
+  }
+}
+
 // Automatic downloads start at an unpredictable name. Claim the final name
 // atomically without overwriting an existing file or racing a second transfer.
-// Keep the original file (including OS security metadata) on other file systems.
+// Both ways keep the original file, including its Mark of the Web. If the
+// folder refuses every way, the finished file stays under its staged name.
 export async function publishDownload(source: string, name: string) {
   const { name: base, ext } = path.parse(name);
+  let links = true;
   for (let i = 0; i < 1000; i++) {
     const dest = path.join(
       path.dirname(source),
       i === 0 ? name : base + " (" + i + ")" + ext,
     );
+    if (links)
+      try {
+        await link(source, dest);
+        await unlink(source).catch(() => {});
+        return dest;
+      } catch (e) {
+        if (code(e) === "EEXIST") continue;
+        links = false;
+      }
     try {
-      await link(source, dest);
+      await reserveAndMove(source, dest);
+      return dest;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
-      return source;
+      if (code(e) !== "EEXIST") return source;
     }
-    await unlink(source).catch(() => {});
-    return dest;
   }
   return source;
 }
