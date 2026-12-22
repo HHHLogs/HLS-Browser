@@ -10,6 +10,7 @@ const {
   sameSite,
   withoutMarks,
   browserAgent,
+  dangerous,
 } = require("../dist/shield");
 const { localHost, LocalGuard } = require("../dist/local-network");
 
@@ -238,6 +239,15 @@ test("counters, advertising and dangerous sites are stopped, the site itself is 
     undefined,
   );
   assert.equal(reason("https://bank-login.test/"), "phishing");
+});
+
+test("the warning page names dangerous sites and only them", () => {
+  assert.equal(dangerous("https://www.evil.example/pay"), true);
+  assert.equal(dangerous("https://locker.test/"), true);
+  // Advertising is unpleasant, not dangerous.
+  assert.equal(dangerous("https://mc.yandex.ru/"), false);
+  assert.equal(dangerous("https://shop.example/"), false);
+  assert.equal(dangerous("not a url"), false);
 });
 
 test("sites of one owner share a login, strangers do not", () => {
