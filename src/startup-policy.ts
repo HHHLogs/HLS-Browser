@@ -59,3 +59,12 @@ export function applyNetworkPolicy(commandLine: CommandLine) {
   );
 }
 export const webRtcPolicy = "default_public_interface_only";
+
+// Chromium gives a page without a visible window the lowest priority of
+// Windows. While other programs keep every core busy, such a page waits for
+// seconds, and the background worker of an extension never starts. The owner
+// chose working extensions, although hidden pages now share the processor with
+// other programs on equal terms. Timers of hidden pages stay slowed down.
+export function applyPagePriority(commandLine: CommandLine) {
+  commandLine.appendSwitch("disable-renderer-backgrounding");
+}

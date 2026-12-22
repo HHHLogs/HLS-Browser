@@ -7,6 +7,7 @@ import { FileJournal, recordConsole, recordProcesses } from "./journal";
 import { lockDown } from "./sessions";
 import {
   applyNetworkPolicy,
+  applyPagePriority,
   unsafeSwitches,
   withoutUnsafe,
 } from "./startup-policy";
@@ -17,6 +18,7 @@ app.enableSandbox();
 app.setName("HLS Browser");
 if (process.platform === "win32") app.setAppUserModelId("HLS.Browser");
 applyNetworkPolicy(app.commandLine);
+applyPagePriority(app.commandLine);
 app.userAgentFallback = browserAgent(process.versions.chrome);
 
 const journal = new FileJournal(path.join(app.getPath("userData"), "logs"));

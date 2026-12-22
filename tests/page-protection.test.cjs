@@ -7,6 +7,7 @@ const {
   withoutUnsafe,
   mergeFeatures,
   applyNetworkPolicy,
+  applyPagePriority,
   webRtcPolicy,
 } = require("../dist/startup-policy");
 const { sanitizedClipboard } = require("../dist/permissions");
@@ -189,4 +190,14 @@ test("WebRTC never opens the discovery port and never shows local addresses", ()
   assert.deepEqual(calls, [
     ["disable-features", "Existing,WebRtcHideLocalIpsWithMdns"],
   ]);
+});
+
+test("pages without a window keep the normal priority", () => {
+  const calls = [];
+  applyPagePriority({
+    getSwitchValue: () => "",
+    appendSwitch: (...args) => calls.push(args),
+  });
+  assert.deepEqual(calls, [["disable-renderer-backgrounding"]]);
+  assert.deepEqual(unsafeSwitches(["--disable-renderer-backgrounding"]), []);
 });

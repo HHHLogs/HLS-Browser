@@ -1,6 +1,7 @@
 const { app, dialog, BrowserWindow, session } = require("electron");
 const { setTimeout: pause } = require("node:timers/promises");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const [root, phase] = process.argv.slice(2);
@@ -147,13 +148,27 @@ async function run() {
       win.contentView.children.find((v) => v.webContents.getURL() === url)
         ?.webContents;
     await check("HTTP document", () => guest() && !guest().isLoading());
-    if (enabled)
+    if (enabled) {
       await check("content script + CSS + storage", () =>
         guest().executeJavaScript(
           'document.body.id==="injected"&&getComputedStyle(document.body).color==="rgb(12, 34, 56)"',
         ),
       );
-    else {
+      // Windows starves a process of low priority while the processor is busy,
+      // and the background worker of an extension then never starts.
+      const slow = app.getAppMetrics().filter(({ pid }) => {
+        try {
+          return os.getPriority(pid) > 0;
+        } catch {
+          return false; // It has just ended.
+        }
+      });
+      assert.deepEqual(
+        slow.map((m) => m.type),
+        [],
+      );
+      console.log("PASS every page process has the normal priority");
+    } else {
       await pause(500);
       assert.equal(await guest().executeJavaScript("document.body.id"), "");
       console.log("PASS disabled on new document");

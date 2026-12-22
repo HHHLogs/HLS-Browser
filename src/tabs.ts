@@ -670,18 +670,7 @@ export class Tabs extends Workspace<Tab> {
     const sync = () => {
       if (valid()) this.changed();
     };
-    t.sleep = new TabSleep(
-      w,
-      this.ctx,
-      sync,
-      (pid) =>
-        this.visible &&
-        this.items.some(
-          ({ view }) =>
-            view?.getVisible() && view.webContents.getOSProcessId() === pid,
-        ),
-      this.ctx.attention,
-    );
+    t.sleep = new TabSleep(w, this.ctx, sync);
     t.translation = new PageTranslation(
       w,
       () =>
