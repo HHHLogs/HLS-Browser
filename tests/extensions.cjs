@@ -21,6 +21,15 @@ const server = require("node:http").createServer((req, res) => {
   res.setHeader("content-type", "text/html");
   res.end("<title>Fixture</title><body>Fixture</body>");
 });
+if (phase === "install") {
+  // A slow disk: a refused extension must not swallow the next click.
+  const { Profile } = require("../dist/settings"),
+    { flush } = Profile.prototype;
+  Profile.prototype.flush = async function (...args) {
+    await pause(700);
+    return flush.apply(this, args);
+  };
+}
 require("../dist/main");
 async function check(label, fn) {
   for (let i = 0; i < 150; i++) {

@@ -228,7 +228,7 @@ export class ExtensionManager {
       title: tr("Выберите папку с manifest.json"),
       properties: ["openDirectory"],
     });
-    if (result.canceled || !result.filePaths.length) return;
+    if (result.canceled || !result.filePaths.length) return false;
     const folder = randomUUID(),
       dir = path.join(this.root, folder);
     await mkdir(this.root, { recursive: true });
@@ -255,7 +255,7 @@ export class ExtensionManager {
         defaultId: 0,
         cancelId: 0,
       });
-      if (confirm.response !== 1) return;
+      if (confirm.response !== 1) return false;
       await stage(result.filePaths[0], dir);
       if ((await readManifest(dir)).raw !== m.raw)
         throw Error("manifest changed");
@@ -272,6 +272,7 @@ export class ExtensionManager {
         version: ext.version,
         enabled: true,
       });
+      return true;
     } finally {
       if (!this.profile.addons.some((a) => a.folder === folder))
         await rm(dir, { recursive: true, force: true });
@@ -281,8 +282,10 @@ export class ExtensionManager {
     if (this.busy) return;
     this.busy = true;
     try {
-      if (action === "install") await this.install(win);
-      else {
+      // A refusal changes nothing: saving would only delay the next click.
+      if (action === "install") {
+        if (!(await this.install(win))) return;
+      } else {
         const item = this.profile.addons.find((i) => i.folder === folder);
         if (!item) return;
         if (action === "popup" || action === "options")
