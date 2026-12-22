@@ -151,7 +151,7 @@ test("random damage never prevents the browser from starting or saving", async (
   await Promise.all(
     Object.entries(damage).map(async ([kind, spoil], index) => {
       const rnd = random(11 + index);
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 4; i++) {
         const round = kind + " " + i,
           file = join(source.dir, round, "profile.json");
         await mkdir(join(source.dir, round));

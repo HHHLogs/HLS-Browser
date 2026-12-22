@@ -456,5 +456,16 @@
   "При возврате страница загрузится заново. Состояние сайта может быть потеряно.": "The page reloads when selected. Site state may be lost.",
   "Удалить cookies и данные сайтов": "Delete cookies and site data",
   "Сайт пытался открыть новую вкладку без вашего нажатия. Она заблокирована.": "The site tried to open a new tab without your click. It was blocked.",
-  "Открыть заблокированную вкладку": "Open the blocked tab"
+  "Открыть заблокированную вкладку": "Open the blocked tab",
+  "Блокировать счётчики и слежку": "Block counters and tracking",
+  "Не передавать cookie посторонним сайтам": "Do not send cookies to third-party sites",
+  "Мошеннические сайты и доступ сайтов к программам на этом компьютере закрыты всегда. Если сайт работает неправильно, ослабьте защиту для него в меню сайта.": "Fraudulent sites and site access to programs on this computer are always blocked. If a site misbehaves, relax protection for it in the site menu.",
+  "Доступ к программам на этом компьютере": "Access to programs on this computer",
+  "Разрешить рекламу и счётчики": "Allow ads and counters",
+  "Остановлено запросов рекламы и слежки": "Ad and tracking requests stopped",
+  "Сайт пытался обратиться к программе на вашем компьютере или в домашней сети. Доступ закрыт, разрешить его можно в меню сайта.": "The site tried to reach a program on your computer or home network. Access was denied; you can allow it in the site menu.",
+  "Сайт находится в списке мошеннических или вредоносных": "The site is on a list of fraudulent or malicious sites",
+  "Такие сайты крадут пароли и деньги или заражают компьютер. Если вы уверены, что это ошибка списка, сайт можно открыть до закрытия браузера.": "Such sites steal passwords and money or infect the computer. If you are sure the list is wrong, you can open the site until the browser is closed.",
+  "Открыть всё равно": "Open anyway",
+  "Сайт находится в списке мошеннических или вредоносных. Открыть его?": "The site is on a list of fraudulent or malicious sites. Open it?"
 }

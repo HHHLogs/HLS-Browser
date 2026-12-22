@@ -1,0 +1,106 @@
+import type { Session, WebContents } from "electron";
+import { LocalGuard, type RequestDetails } from "./local-network";
+import type { Profile } from "./settings";
+import { withoutMarks, type Reason, type Shield } from "./shield";
+
+export type Stopped = Reason | "local";
+type Raw = {
+  url: string;
+  method: string;
+  resourceType: string;
+  initiatorOrigin?: string;
+  webContents?: WebContents;
+};
+const everything = { urls: ["<all_urls>"] };
+const unshielded = {
+  adblock: false,
+  blockTrackers: false,
+  blockCookies: false,
+};
+
+function describe(raw: Raw): RequestDetails {
+  const page = raw.webContents;
+  return {
+    url: raw.url,
+    method: raw.method,
+    resourceType: raw.resourceType,
+    initiatorOrigin: raw.initiatorOrigin,
+    top:
+      raw.resourceType === "mainFrame"
+        ? raw.url
+        : page && !page.isDestroyed()
+          ? page.getURL()
+          : "",
+  };
+}
+
+// The single place that decides about every request of a session. Electron keeps
+// one listener per event, so the rules cannot be split between modules.
+export function installShield(
+  session: Session,
+  profile: Pick<Profile, "grants" | "settings">,
+  shield: Shield,
+  report: (page: WebContents | undefined, reason: Stopped, url: string) => void,
+) {
+  const local = new LocalGuard(async (host) => {
+    // With a proxy the name must not be looked up past it.
+    if ((await session.resolveProxy("http://" + host)) !== "DIRECT") return [];
+    const { endpoints } = await session.resolveHost(host);
+    return endpoints.map((e) => e.address);
+  });
+  const granted = ({ top, initiatorOrigin }: RequestDetails, key: string) => {
+    const origin = URL.parse(top)?.origin ?? initiatorOrigin ?? "";
+    return !!profile.grants[origin]?.includes(key);
+  };
+  const prefs = (d: RequestDetails) =>
+    d.initiatorOrigin?.startsWith("chrome-extension:") ||
+    granted(d, "unshielded")
+      ? unshielded
+      : profile.settings;
+
+  session.webRequest.onBeforeRequest(everything, (raw, answer) => {
+    const d = describe(raw);
+    const stop = (reason: Stopped) => {
+      report(raw.webContents, reason, raw.url);
+      answer({ cancel: true });
+    };
+    const reason = shield.decide(d, prefs(d));
+    if (reason) return stop(reason);
+    const next = () => {
+      const clean =
+        d.resourceType === "mainFrame" &&
+        d.method === "GET" &&
+        profile.settings.blockTrackers &&
+        withoutMarks(d.url);
+      answer(clean ? { redirectURL: clean } : {});
+    };
+    if (d.initiatorOrigin !== undefined && granted(d, "localPrograms"))
+      return next();
+    const blocked = local.blocks(d);
+    if (typeof blocked === "boolean") blocked ? stop("local") : next();
+    else void blocked.then((yes) => (yes ? stop("local") : next()));
+  });
+  session.webRequest.onBeforeSendHeaders(everything, (raw, answer) => {
+    const d = describe(raw);
+    const requestHeaders = shield.requestHeaders(
+      d,
+      raw.requestHeaders,
+      prefs(d),
+    );
+    answer(requestHeaders ? { requestHeaders } : {});
+  });
+  session.webRequest.onHeadersReceived(everything, (raw, answer) => {
+    const d = describe(raw);
+    const responseHeaders = shield.responseHeaders(
+      d,
+      raw.responseHeaders,
+      prefs(d),
+    );
+    answer(responseHeaders ? { responseHeaders } : {});
+  });
+  return () => {
+    session.webRequest.onBeforeRequest(null);
+    session.webRequest.onBeforeSendHeaders(null);
+    session.webRequest.onHeadersReceived(null);
+  };
+}

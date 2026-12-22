@@ -405,6 +405,16 @@ function render(s) {
         el("p", t.error),
         button(tr("Повторить"), () => send("reload"), "primary"),
       );
+      if (t.danger)
+        section.append(
+          el(
+            "p",
+            tr(
+              "Такие сайты крадут пароли и деньги или заражают компьютер. Если вы уверены, что это ошибка списка, сайт можно открыть до закрытия браузера.",
+            ),
+          ),
+          button(tr("Открыть всё равно"), () => send("openDangerous", t.url)),
+        );
       main.append(section);
     } else if (!t.url && !pixelSwitch.pending) send("ready");
   }
@@ -785,6 +795,16 @@ function settings(grants, previous) {
       ? [setting(tr("Сохранять историю"), "saveHistory")]
       : []),
     setting(tr("Блокировать рекламу"), "adblock"),
+    setting(tr("Блокировать счётчики и слежку"), "blockTrackers"),
+    setting(tr("Не передавать cookie посторонним сайтам"), "blockCookies"),
+    row(
+      el(
+        "small",
+        tr(
+          "Мошеннические сайты и доступ сайтов к программам на этом компьютере закрыты всегда. Если сайт работает неправильно, ослабьте защиту для него в меню сайта.",
+        ),
+      ),
+    ),
     setting(tr("Предварительное подключение"), "turbo"),
     row(
       el("span", tr("Данные браузера")),
@@ -822,6 +842,8 @@ function settings(grants, previous) {
                     notifications: "Уведомления",
                     media: "Камера и микрофон",
                     geolocation: "Геолокация",
+                    localPrograms: "Доступ к программам на этом компьютере",
+                    unshielded: "Разрешить рекламу и счётчики",
                   }[k] || k,
                 ),
               )

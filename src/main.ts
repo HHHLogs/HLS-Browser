@@ -2,6 +2,7 @@ import path from "node:path";
 import { app, BrowserWindow, session } from "electron";
 import { launch, openExternalLink } from "./windows";
 import { web } from "./navigation";
+import { browserAgent, loadShield } from "./shield";
 import { FileJournal, recordConsole, recordProcesses } from "./journal";
 import { lockDown } from "./sessions";
 import {
@@ -16,6 +17,7 @@ app.enableSandbox();
 app.setName("HLS Browser");
 if (process.platform === "win32") app.setAppUserModelId("HLS.Browser");
 applyNetworkPolicy(app.commandLine);
+app.userAgentFallback = browserAgent(process.versions.chrome);
 
 const journal = new FileJournal(path.join(app.getPath("userData"), "logs"));
 recordConsole(console, journal);
@@ -50,8 +52,12 @@ else {
   if (initial) openExternalLink(initial);
   app
     .whenReady()
-    .then(() => {
+    .then(async () => {
       lockDown(session.defaultSession);
+      // Before the first page. Other protections work without the lists.
+      await loadShield().catch((e) =>
+        console.error("Protection lists are unavailable", e),
+      );
       return launch();
     })
     .catch((error) => {

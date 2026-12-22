@@ -54,6 +54,8 @@ function partition() {
     setDownloadPath: nothing,
     webRequest: {
       onBeforeRequest: nothing,
+      onBeforeSendHeaders: nothing,
+      onHeadersReceived: nothing,
       onErrorOccurred: nothing,
       onCompleted: nothing,
     },

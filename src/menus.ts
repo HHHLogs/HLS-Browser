@@ -3,7 +3,7 @@ import type { Link } from "./library";
 import type { Tabs } from "./tabs";
 import type { Context } from "./sessions";
 import { web } from "./navigation";
-import { permissions } from "./permissions";
+import { exemptions, permissions } from "./permissions";
 
 type Host = {
   win: BrowserWindow;
@@ -137,41 +137,52 @@ export class BrowserMenus {
     const ctx = this.host.ctx;
     const p = ctx.profile;
     const secure = origin.startsWith("https:");
-    const options: Electron.MenuItemConstructorOptions[] = permissions.map(
-      (key, i) => ({
-        type: "checkbox",
-        enabled: secure,
-        label: this.host.tr(
-          ["Уведомления", "Камера и микрофон", "Геолокация"][i],
-        ),
-        checked: secure && !!p.grants[origin]?.includes(key),
-        click: (item) => {
-          if (
-            !secure ||
-            this.host.ctx !== ctx ||
-            this.host.tabs.active.error ||
-            this.host.tabs.current?.isLoadingMainFrame() ||
-            URL.parse(this.host.tabs.current?.getURL() || "")?.origin !== origin
-          )
-            return;
-          const list = new Set(p.grants[origin] ?? []);
-          if (item.checked) list.add(key);
-          else list.delete(key);
-          if (list.size) p.grants[origin] = [...list];
-          else delete p.grants[origin];
-          this.host.ctx.update("settings");
-          this.host.send(
-            "notice",
-            "Обновите страницу для применения разрешений",
-          );
-        },
-      }),
-    );
-    const { blocked } = this.host.tabs.active;
+    const options: Electron.MenuItemConstructorOptions[] = [
+      ...permissions,
+      ...exemptions,
+    ].map((key, i) => ({
+      type: "checkbox",
+      enabled: secure,
+      label: this.host.tr(
+        [
+          "Уведомления",
+          "Камера и микрофон",
+          "Геолокация",
+          "Доступ к программам на этом компьютере",
+          "Разрешить рекламу и счётчики",
+        ][i],
+      ),
+      checked: secure && !!p.grants[origin]?.includes(key),
+      click: (item) => {
+        if (
+          !secure ||
+          this.host.ctx !== ctx ||
+          this.host.tabs.active.error ||
+          this.host.tabs.current?.isLoadingMainFrame() ||
+          URL.parse(this.host.tabs.current?.getURL() || "")?.origin !== origin
+        )
+          return;
+        const list = new Set(p.grants[origin] ?? []);
+        if (item.checked) list.add(key);
+        else list.delete(key);
+        if (list.size) p.grants[origin] = [...list];
+        else delete p.grants[origin];
+        this.host.ctx.update("settings");
+        this.host.send("notice", "Обновите страницу для применения разрешений");
+      },
+    }));
+    const { blocked, stopped } = this.host.tabs.active;
     return [
       { label: origin, enabled: false },
       {
         label: this.host.tr(secure ? "Соединение по HTTPS" : "Не защищено"),
+        enabled: false,
+      },
+      {
+        label:
+          this.host.tr("Остановлено запросов рекламы и слежки") +
+          ": " +
+          (stopped ?? 0),
         enabled: false,
       },
       { type: "separator" },

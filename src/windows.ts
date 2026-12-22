@@ -1202,6 +1202,21 @@ export class Browser {
       case "openBackground":
         if (typeof a === "string" && web(a)) x.add(a, "home", false);
         return;
+      case "openDangerous":
+        if (
+          t.url === a &&
+          t.error &&
+          (await this.ask(
+            "Сайт находится в списке мошеннических или вредоносных. Открыть его?",
+            "Открыть всё равно",
+          )) &&
+          x.active === t &&
+          t.url === a
+        ) {
+          ctx.shield.allow(a);
+          x.load(t, a);
+        }
+        return;
       case "openBlocked":
         if (t.blocked && t.blocked === a) {
           t.blocked = undefined;

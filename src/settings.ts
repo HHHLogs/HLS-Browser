@@ -41,6 +41,8 @@ export const defaults = {
   compact: false,
   collapsed: false,
   adblock: true,
+  blockTrackers: true,
+  blockCookies: true,
   turbo: false, // legacy preconnect preference used by Welcome
   turboMode: false,
   ambient: true,
@@ -114,6 +116,8 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "compact" ||
       key === "collapsed" ||
       key === "adblock" ||
+      key === "blockTrackers" ||
+      key === "blockCookies" ||
       key === "turboMode" ||
       key === "ambient" ||
       key === "pixelReduced" ||

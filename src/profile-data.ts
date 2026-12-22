@@ -1,6 +1,6 @@
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { web } from "./navigation";
-import { permissions } from "./permissions";
+import { exemptions, permissions } from "./permissions";
 import { pageTitle, type Link } from "./library";
 import type { SavedSpace } from "./tabs";
 import type { Transfer } from "./transfer";
@@ -82,7 +82,9 @@ export function grants(input: unknown) {
         origin.startsWith("https://") &&
         new URL(origin).origin === origin
       ) {
-        const picked = permissions.filter((key) => list.includes(key));
+        const picked = [...permissions, ...exemptions].filter((key) =>
+          list.includes(key),
+        );
         if (picked.length) result[origin] = picked;
       }
     }

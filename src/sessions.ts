@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { Downloads } from "./downloads";
 import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
+import { Shield } from "./shield";
+import { installShield, type Stopped } from "./session-shield";
 import type { GestureLog } from "./user-gesture";
 
 // The browser's own windows never need permissions, devices or downloads.
@@ -24,6 +26,13 @@ export class Context {
     (origin: string) => Promise<boolean>
   >();
   gestures = new WeakMap<Electron.WebContents, GestureLog>();
+  readonly shield = new Shield();
+  private unshield: () => void;
+  // Tells a tab what was stopped on its page.
+  stopped = new WeakMap<
+    Electron.WebContents,
+    (reason: Stopped, url: string) => void
+  >();
   listeners = new Set<(page?: string, origin?: string) => void>();
   constructor(
     readonly profile: Profile,
@@ -63,22 +72,11 @@ export class Context {
             allowed(profile.grants, d.requestingUrl, p, wc.getURL())),
       );
     });
-    const adHosts = [
-      "doubleclick.net",
-      "googlesyndication.com",
-      "googleadservices.com",
-      "adnxs.com",
-      "adsrvr.org",
-      "ads.yahoo.com",
-    ];
-    s.webRequest.onBeforeRequest(
-      { urls: adHosts.map((host) => "*://*." + host + "/*") },
-      (details, cb) => {
-        cb({
-          cancel:
-            profile.settings.adblock && details.resourceType !== "mainFrame",
-        });
-      },
+    this.unshield = installShield(
+      s,
+      profile,
+      this.shield,
+      (page, reason, url) => page && this.stopped.get(page)?.(reason, url),
     );
     this.network = new NetworkEngine(s, () => {
       for (const fn of this.listeners) fn("connect");
@@ -96,7 +94,7 @@ export class Context {
       this.network.dispose();
       this.downloads.dispose();
       this.session.removeAllListeners("will-download");
-      this.session.webRequest.onBeforeRequest(null);
+      this.unshield();
       this.session.setPermissionRequestHandler((_w, _p, cb) => cb(false));
       this.session.setPermissionCheckHandler(() => false);
       this.listeners.clear();

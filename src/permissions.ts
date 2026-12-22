@@ -1,5 +1,7 @@
 import { web } from "./navigation";
 export const permissions = ["notifications", "media", "geolocation"];
+// Our own switches, kept with the site's permissions and reset with them.
+export const exemptions = ["localPrograms", "unshielded"];
 export function allowed(
   grants: Record<string, string[]>,
   url: string,

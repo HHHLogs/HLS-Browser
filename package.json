@@ -4,7 +4,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "node scripts/assets.mjs && tsc -p tsconfig.json",
+    "build": "node scripts/assets.mjs && node scripts/shield.mjs && tsc -p tsconfig.json",
     "start": "npm run build && electron .",
     "dev": "npm start",
     "test": "npm run build && node --test \"tests/*.test.cjs\"",
@@ -16,16 +16,20 @@
     "installer:win": "npm run dist:win && node scripts/installer.mjs"
   },
   "devDependencies": {
+    "@electron/fuses": "2.1.3",
     "@electron/packager": "20.3.1",
     "@fontsource/pixelify-sans": "5.3.1",
     "@iconify-json/logos": "1.2.21",
     "@types/node": "24.19.5",
-    "electron": "45.8.1",
+    "electron": "45.8.2",
     "lucide-static": "1.94.0",
     "png-to-ico": "3.0.2",
     "prettier": "3.10.3",
     "sharp": "0.35.6",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "plist": "5.0.1"
   },
   "productName": "HLS Browser",
   "engines": {

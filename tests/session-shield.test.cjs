@@ -1,0 +1,155 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { installShield } = require("../dist/session-shield");
+const { Shield } = require("../dist/shield");
+
+function setup({ grants = {}, settings = {}, proxy = "DIRECT", address } = {}) {
+  const handlers = {},
+    reports = [],
+    calls = [];
+  const webRequest = {};
+  for (const name of [
+    "onBeforeRequest",
+    "onBeforeSendHeaders",
+    "onHeadersReceived",
+  ])
+    webRequest[name] = (filter, fn) => (handlers[name] = filter && fn);
+  const session = {
+    webRequest,
+    resolveProxy: async () => proxy,
+    resolveHost: async (host) => {
+      calls.push(host);
+      return { endpoints: [{ address: address ?? "93.184.216.34" }] };
+    },
+  };
+  const profile = {
+    grants,
+    settings: {
+      adblock: true,
+      blockTrackers: true,
+      blockCookies: true,
+      ...settings,
+    },
+  };
+  const shield = new Shield();
+  const dispose = installShield(session, profile, shield, (page, reason, url) =>
+    reports.push([page, reason, url]),
+  );
+  const page = {
+    isDestroyed: () => false,
+    getURL: () => "https://shop.example/cart",
+  };
+  const ask = (name, url, extra = {}) =>
+    new Promise((resolve) =>
+      handlers[name](
+        {
+          url,
+          method: "GET",
+          resourceType: "xhr",
+          initiatorOrigin: "https://shop.example",
+          webContents: page,
+          ...extra,
+        },
+        resolve,
+      ),
+    );
+  return { ask, reports, calls, page, handlers, dispose, shield };
+}
+
+test("a page is kept away from this computer unless its owner allows it", async () => {
+  const { ask, reports, page } = setup();
+  assert.deepEqual(await ask("onBeforeRequest", "http://127.0.0.1:9000/a"), {
+    cancel: true,
+  });
+  assert.deepEqual(reports, [[page, "local", "http://127.0.0.1:9000/a"]]);
+  const allowed = setup({
+    grants: { "https://shop.example": ["localPrograms"] },
+  });
+  assert.deepEqual(
+    await allowed.ask("onBeforeRequest", "http://127.0.0.1:9000/a"),
+    {},
+  );
+  assert.deepEqual(allowed.reports, []);
+});
+test("a public name is looked up only without a proxy", async () => {
+  const rebind = setup({ address: "127.0.0.1" });
+  assert.deepEqual(await rebind.ask("onBeforeRequest", "http://a.example/"), {
+    cancel: true,
+  });
+  assert.deepEqual(rebind.calls, ["a.example"]);
+  const plain = setup();
+  assert.deepEqual(await plain.ask("onBeforeRequest", "http://a.example/"), {});
+  const proxied = setup({ proxy: "PROXY 1.2.3.4:80", address: "127.0.0.1" });
+  assert.deepEqual(
+    await proxied.ask("onBeforeRequest", "http://a.example/"),
+    {},
+  );
+  assert.deepEqual(proxied.calls, []);
+});
+test("advertising stops, and one site can be exempted", async () => {
+  const ad = "https://ads.doubleclick.net/x";
+  const usual = setup();
+  assert.deepEqual(await usual.ask("onBeforeRequest", ad), { cancel: true });
+  assert.equal(usual.reports[0][1], "ads");
+  const exempt = setup({ grants: { "https://shop.example": ["unshielded"] } });
+  assert.deepEqual(await exempt.ask("onBeforeRequest", ad), {});
+  // An exemption for one site never opens the computer to it.
+  assert.deepEqual(await exempt.ask("onBeforeRequest", "http://localhost/"), {
+    cancel: true,
+  });
+  // Extensions chosen by the user work with any address.
+  assert.deepEqual(
+    await usual.ask("onBeforeRequest", ad, {
+      initiatorOrigin: "chrome-extension://" + "b".repeat(32),
+    }),
+    {},
+  );
+});
+test("tracking marks are removed only from opened pages", async () => {
+  const link = "https://news.example/a?utm_source=x&id=1";
+  const { ask } = setup();
+  const main = { resourceType: "mainFrame" };
+  assert.deepEqual(await ask("onBeforeRequest", link, main), {
+    redirectURL: "https://news.example/a?id=1",
+  });
+  assert.deepEqual(await ask("onBeforeRequest", link), {});
+  assert.deepEqual(
+    await ask("onBeforeRequest", link, { ...main, method: "POST" }),
+    {},
+  );
+  const off = setup({ settings: { blockTrackers: false } });
+  assert.deepEqual(await off.ask("onBeforeRequest", link, main), {});
+});
+test("cookie rules reach both directions; a closed tab does not break them", async () => {
+  const { ask, page } = setup();
+  const requestHeaders = { Cookie: "a=1", Accept: "*/*" },
+    responseHeaders = { "Set-Cookie": ["a=1"], Server: ["x"] };
+  const stranger = "https://social.example/like";
+  assert.deepEqual(
+    await ask("onBeforeSendHeaders", stranger, { requestHeaders }),
+    { requestHeaders: { Accept: "*/*" } },
+  );
+  assert.deepEqual(
+    await ask("onHeadersReceived", stranger, { responseHeaders }),
+    { responseHeaders: { Server: ["x"] } },
+  );
+  const own = "https://api.shop.example/";
+  assert.deepEqual(
+    await ask("onBeforeSendHeaders", own, { requestHeaders }),
+    {},
+  );
+  assert.deepEqual(
+    await ask("onHeadersReceived", own, { responseHeaders }),
+    {},
+  );
+  page.isDestroyed = () => true;
+  assert.deepEqual(
+    await ask("onBeforeSendHeaders", stranger, { requestHeaders }),
+    { requestHeaders: { Accept: "*/*" } },
+  );
+});
+test("disposal removes every rule", () => {
+  const { handlers, dispose } = setup();
+  dispose();
+  assert.deepEqual(Object.values(handlers), [null, null, null]);
+});

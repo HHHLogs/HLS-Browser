@@ -8,6 +8,7 @@ import { restorable } from "./privacy";
 import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
 import { connectionLabel } from "./security";
+import { dangerous } from "./shield";
 import { webRtcPolicy } from "./startup-policy";
 import { guardPopups } from "./user-gesture";
 import { zoomFor } from "./zoom";
@@ -44,6 +45,9 @@ type Tab = TabOptions & {
   safeGet?: string;
   opener?: number;
   blocked?: string;
+  // Advertising and tracking requests stopped on the current page.
+  stopped?: number;
+  localReported?: boolean;
   resume?: { direction: "back" | "forward"; trail: Trail };
 };
 type Closed = Omit<Tab, "view" | "error"> & {
@@ -514,6 +518,9 @@ export class Tabs extends Workspace<Tab> {
         guest.zoomFactor = zoomFor(this.ctx.profile, guest.getURL()) / 100;
     }
   }
+  private notice(text: string) {
+    this.win.webContents.send("ui", "notice", this.ctx.profile.translate(text));
+  }
   create(t: Tab) {
     const view = new WebContentsView({
       webPreferences: {
@@ -533,6 +540,8 @@ export class Tabs extends Workspace<Tab> {
       if (e.isMainFrame) t.safeGet = undefined;
       if (e.isMainFrame && !e.isSameDocument) {
         t.blocked = undefined;
+        t.stopped = 0;
+        t.localReported = false;
         this.ctx.network.recovery.cancel(w.id);
       }
     });
@@ -553,6 +562,18 @@ export class Tabs extends Workspace<Tab> {
       if (valid()) this.changed();
     };
     w.setWebRTCIPHandlingPolicy(webRtcPolicy);
+    this.ctx.stopped.set(w, (reason) => {
+      if (!valid()) return;
+      if (reason === "ads" || reason === "tracking")
+        t.stopped = (t.stopped ?? 0) + 1;
+      if (reason === "local" && !t.localReported) {
+        t.localReported = true;
+        if (t === this.active && this.visible)
+          this.notice(
+            "Сайт пытался обратиться к программе на вашем компьютере или в домашней сети. Доступ закрыт, разрешить его можно в меню сайта.",
+          );
+      }
+    });
     this.ctx.gestures.set(
       w,
       guardPopups(
@@ -564,12 +585,8 @@ export class Tabs extends Workspace<Tab> {
           if (!valid()) return;
           t.blocked = url;
           if (t === this.active && this.visible)
-            this.win.webContents.send(
-              "ui",
-              "notice",
-              this.ctx.profile.translate(
-                "Сайт пытался открыть новую вкладку без вашего нажатия. Она заблокирована.",
-              ),
+            this.notice(
+              "Сайт пытался открыть новую вкладку без вашего нажатия. Она заблокирована.",
             );
         },
       ),
@@ -673,7 +690,12 @@ export class Tabs extends Workspace<Tab> {
         t.url = url;
         t.title = this.knownTitle(url);
       }
-      this.fail(t, reason || String(code));
+      this.fail(
+        t,
+        code === -20 && dangerous(url)
+          ? "Сайт находится в списке мошеннических или вредоносных"
+          : reason || String(code),
+      );
     });
     w.on("render-process-gone", (_, d) => {
       if (valid())
@@ -735,6 +757,7 @@ export class Tabs extends Workspace<Tab> {
           url,
           title: url ? title : this.ctx.profile.translate(pages[page]),
           error: this.ctx.profile.translate(error),
+          danger: !!error && dangerous(url),
           connection: this.ctx.profile.translate(
             connectionLabel(
               url,
