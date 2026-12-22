@@ -167,75 +167,75 @@ function library(page, items, previous) {
       folder.add(new Option(name, name));
     folder.value = previous?.querySelector(".bookmark-folders")?.value || "";
     if (folder.selectedIndex < 0) folder.selectedIndex = 0;
-    folder.onchange = draw;
+    folder.onchange = () => draw();
     if (folder.length > 1) filters.append(folder, openFolder);
   }
-  function draw() {
-    const fragment = document.createDocumentFragment();
+  function draw(shown) {
     const search = input.value.trim().toLowerCase();
     openFolder.hidden = !folder.value;
-    for (const l of items) {
-      if (folder.value && l.folder !== folder.value) continue;
-      if (![l.title, l.url, l.folder].join(" ").toLowerCase().includes(search))
-        continue;
-      const open = button(
-        l.title,
-        (e) =>
-          send(
-            e.ctrlKey || e.metaKey
-              ? "openBackground"
-              : e.shiftKey
-                ? "openWindow"
-                : "openLink",
-            l.url,
-          ),
-        "truncate visit",
-      );
-      open.ariaLabel = l.title + " · " + l.url;
-      open.title = l.url;
-      open.onauxclick = (e) => {
-        if (e.button === 1) send("openBackground", l.url);
+    const found = items.filter(
+      (l) =>
+        (!folder.value || l.folder === folder.value) &&
+        [l.title, l.url, l.folder].join(" ").toLowerCase().includes(search),
+    );
+    longList(card, found, build, shown);
+    if (!found.length) card.append(row(el("span", tr("Нет записей"))));
+  }
+  function build(l) {
+    const open = button(
+      l.title,
+      (e) =>
+        send(
+          e.ctrlKey || e.metaKey
+            ? "openBackground"
+            : e.shiftKey
+              ? "openWindow"
+              : "openLink",
+          l.url,
+        ),
+      "truncate visit",
+    );
+    open.ariaLabel = l.title + " · " + l.url;
+    open.title = l.url;
+    open.onauxclick = (e) => {
+      if (e.button === 1) send("openBackground", l.url);
+    };
+    if (bookmarks)
+      open.oncontextmenu = (e) => {
+        e.preventDefault();
+        send("bookmarkMenu", l.url);
       };
-      if (bookmarks)
-        open.oncontextmenu = (e) => {
-          e.preventDefault();
-          send("bookmarkMenu", l.url);
-        };
-      open.append(
-        el(
-          "small",
-          [
-            l.folder,
-            l.time
-              ? new Date(l.time).toLocaleString(document.documentElement.lang)
-              : "",
-            new URL(l.url).hostname,
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          "truncate",
+    open.append(
+      el(
+        "small",
+        [
+          l.folder,
+          l.time
+            ? new Date(l.time).toLocaleString(document.documentElement.lang)
+            : "",
+          new URL(l.url).hostname,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        "truncate",
+      ),
+    );
+    open.prepend(siteIcon(l));
+    const entry = row(open);
+    if (bookmarks)
+      entry.append(
+        iconButton("pencil", "Изменить закладку", () =>
+          send("editBookmark", l.url),
         ),
       );
-      open.prepend(siteIcon(l));
-      const entry = row(open);
-      if (bookmarks)
-        entry.append(
-          iconButton("pencil", "Изменить закладку", () =>
-            send("editBookmark", l.url),
-          ),
-        );
-      entry.append(
-        iconButton("copy", "Копировать ссылку", () => send("copyUrl", l.url)),
-        iconButton("trash-2", "Удалить", () => send("remove", page, l.url)),
-      );
-      fragment.append(entry);
-    }
-    if (!fragment.childElementCount)
-      fragment.append(row(el("span", tr("Нет записей"))));
-    card.replaceChildren(fragment);
+    entry.append(
+      iconButton("copy", "Копировать ссылку", () => send("copyUrl", l.url)),
+      iconButton("trash-2", "Удалить", () => send("remove", page, l.url)),
+    );
+    return entry;
   }
-  input.oninput = draw;
+  input.oninput = () => draw();
   section.append(tools, filters, card);
-  draw();
+  draw(previous?.querySelectorAll(".visit").length);
   return section;
 }

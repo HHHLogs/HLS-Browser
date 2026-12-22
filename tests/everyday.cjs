@@ -445,6 +445,39 @@ async function run() {
     "saved bookmark in library",
     '!!$("main .visit")&&$("main .visit").textContent.includes("Космос")',
   );
+  // Thousands of entries open at once and appear while scrolling.
+  await ui(`{
+    const box = el("div");
+    box.id = "long";
+    box.style = "position:fixed;inset:0;overflow:auto;z-index:99";
+    const from = performance.now();
+    box.append(library("history", Array.from({ length: 5000 }, (_, i) => ({
+      url: "https://long.example/" + i, title: "Запись " + i, time: 1e12 + i,
+    }))));
+    document.body.append(box);
+    box.offsetHeight;
+    window.longMs = performance.now() - from;
+  }`);
+  const long = "#long .visit";
+  const drawn = () => ui(`document.querySelectorAll("${long}").length`);
+  console.log("5000 entries opened in", Math.round(await ui("longMs")), "ms");
+  assert((await drawn()) < 500);
+  for (let i = 0; i < 4; i++) {
+    const before = await drawn();
+    await ui('$("#long").scrollTop = $("#long").scrollHeight');
+    await wait(
+      "list grows while scrolling",
+      `document.querySelectorAll("${long}").length>${before}`,
+    );
+  }
+  assert.equal(
+    await ui(`[...document.querySelectorAll("${long}")].every(
+      (n, i) => n.dataset.tip === undefined
+        ? n.title.endsWith("/" + i)
+        : n.dataset.tip.endsWith("/" + i))`),
+    true,
+  );
+  await ui('$("#long").remove()');
   key(w, "F", ["control"]);
   await wait(
     "Ctrl+F focuses bookmark search",
