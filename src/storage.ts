@@ -27,8 +27,13 @@ export class Storage {
   private previous?: Profile["icons"];
   private request<T>(job: StorageJob) {
     return new Promise<T>((resolve, reject) => {
+      const dir =
+        path.basename(path.dirname(__dirname)) === "app.asar" &&
+        "electron" in process.versions
+          ? path.resolve(__dirname, "../../app.asar.unpacked/dist")
+          : __dirname;
       const w = (this.worker ??= new Worker(
-        path.join(__dirname, "storage-worker.js"),
+        path.join(dir, "storage-worker.js"),
       ));
       w.ref();
       const finish = () => {
@@ -65,6 +70,7 @@ export class Storage {
     });
   }
   async load(file: string) {
+    this.previous = undefined;
     const result = await this.request<Awaited<ReturnType<typeof loadSnapshot>>>(
       { file },
     );

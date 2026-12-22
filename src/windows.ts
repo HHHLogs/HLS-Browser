@@ -127,7 +127,7 @@ export async function launch() {
   );
   await profile.load();
   if (profile.recovered)
-    void dialog.showMessageBox({
+    await dialog.showMessageBox({
       type: "warning",
       message: profile.translate(
         "Профиль повреждён. Проверьте восстановленные настройки и разрешения сайтов.",
@@ -468,6 +468,8 @@ export class Browser {
       this.editing = undefined;
       if (win.isDestroyed() || exiting) return;
       if (crashes.allow()) return w.reload();
+      this.tabs.covered = true;
+      this.tabs.layout();
       void dialog
         .showMessageBox(win, {
           type: "error",

@@ -22,6 +22,10 @@ function run(script, phases) {
     });
   }
 }
+if (process.argv.includes("--tls")) {
+  run("tests/tls-ui.cjs", ["tls"]);
+  process.exit(0);
+}
 run("tests/night.cjs", ["night", "nightRestart"]);
 run("tests/welcome.cjs", ["partial", "resume", "done"]);
 run("tests/smoke.cjs", ["browse", "restart"]);

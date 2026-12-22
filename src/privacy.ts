@@ -10,6 +10,7 @@ export function restorable(value: string, history: boolean) {
   return ![
     ...url.searchParams.keys(),
     ...new URLSearchParams(url.hash.slice(1)).keys(),
+    ...new URLSearchParams(url.hash.split("?")[1] || "").keys(),
   ].some((k) =>
     /^(code|session(_?id)?|token|access_token|refresh_token|id_token|password|api_key|signature|sig|auth|ticket)$/i.test(
       k,

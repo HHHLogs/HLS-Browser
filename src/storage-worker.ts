@@ -9,7 +9,7 @@ function database(file: string, task: (db: DatabaseSync) => void) {
   const db = new DatabaseSync(file + ".sqlite");
   try {
     db.exec(
-      "PRAGMA busy_timeout=3000; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id)) WITHOUT ROWID",
+      "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=3000; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id)) WITHOUT ROWID",
     );
     task(db);
   } finally {
@@ -20,6 +20,8 @@ async function load(file: string) {
   const result = await loadSnapshot(file);
   const data = result.data;
   if (!data) return result;
+  if (data.storage !== undefined && data.storage !== 1)
+    throw Error("Unsupported profile schema");
   if (data.storage !== 1) return result;
   try {
     database(file, (db) => {
@@ -41,6 +43,8 @@ async function load(file: string) {
       throw e;
     await rename(file + ".sqlite", file + ".sqlite.damaged-" + Date.now());
     result.recovered = true;
+    data.grants = {};
+    data.addons = [];
     data.history = [];
     data.icons = {};
     data.transfers = [];

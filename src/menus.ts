@@ -154,7 +154,7 @@ export class BrowserMenus {
             URL.parse(this.host.tabs.current?.getURL() || "")?.origin !== origin
           )
             return;
-          const list = new Set(p.grants[origin]);
+          const list = new Set(p.grants[origin] ?? []);
           if (item.checked) list.add(key);
           else list.delete(key);
           if (list.size) p.grants[origin] = [...list];

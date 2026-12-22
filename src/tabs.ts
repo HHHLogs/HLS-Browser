@@ -4,6 +4,7 @@ import {
   WebContentsView,
   type WebContents,
 } from "electron";
+import { restorable } from "./privacy";
 import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
 import { connectionLabel } from "./security";
@@ -65,6 +66,7 @@ export class Tabs extends Workspace<Tab> {
       t.inactiveSince !== undefined &&
       now - t.inactiveSince >= inactiveMs &&
       t.safeGet === t.url &&
+      restorable(t.url, true) &&
       !!t.view &&
       !this.ctx.profile.grants[new URL(t.url).origin]?.length &&
       eligiblePage(t.view.webContents, t.url);

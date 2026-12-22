@@ -159,6 +159,7 @@ export async function saveSnapshot(
   // Recovery never resurrects permissions, auto-loaded code or browsing records.
   const backup = {
     ...data,
+    siteZoom: {},
     grants: {},
     windows: [],
     history: [],

@@ -13,6 +13,11 @@ export function connectionLabel(
 ) {
   if (!url) return "";
   if (error) {
+    if (error === "-200") return "Имя не совпадает";
+    if (error === "-201") return "Ошибка срока действия";
+    if (error === "-202") return "Недоверенный издатель";
+    if (error === "-206") return "Сертификат отозван";
+    if (/^-2\d\d$/.test(error)) return "Ошибка TLS";
     if (error.includes("ERR_CERT_DATE_INVALID")) return "Ошибка срока действия";
     if (error.includes("ERR_CERT_COMMON_NAME_INVALID"))
       return "Имя не совпадает";

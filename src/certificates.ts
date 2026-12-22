@@ -1,4 +1,5 @@
 import { app, dialog, type BrowserWindow, type WebContents } from "electron";
+import { isIP } from "node:net";
 import { X509Certificate } from "node:crypto";
 import { authorities } from "./security";
 
@@ -11,13 +12,14 @@ export function installCertificatePolicy(
 ) {
   app.on("select-client-certificate", (event, page, url, list, respond) => {
     event.preventDefault();
+    const target = URL.parse(String(url));
     const owner = page && active(page);
     if (
       !page ||
       !owner ||
       !list.length ||
       pending.has(owner.win) ||
-      url.protocol !== "https:"
+      target?.protocol !== "https:"
     )
       return respond();
     const { win, tr } = owner;
@@ -29,7 +31,7 @@ export function installCertificatePolicy(
         const result = await dialog.showMessageBox(win, {
           type: "question",
           title: tr("Клиентский сертификат"),
-          message: tr("Предъявить сертификат сайту?") + "\n" + url.origin,
+          message: tr("Предъявить сертификат сайту?") + "\n" + target.origin,
           detail: [
             cert.subjectName,
             cert.issuerName,
@@ -150,10 +152,8 @@ export async function showPageCertificate(
         void debug.sendCommand("Security.enable").catch(reject);
       });
       const c = new X509Certificate(Buffer.from(pem, "base64"));
-      if (
-        c.checkHost(new URL(page.getURL()).hostname) ||
-        c.checkIP(new URL(page.getURL()).hostname.replace(/^\[|\]$/g, ""))
-      )
+      const host = new URL(page.getURL()).hostname.replace(/^\[|\]$/g, "");
+      if (isIP(host) ? c.checkIP(host) : c.checkHost(host))
         detail = [
           c.subject,
           c.issuer,
