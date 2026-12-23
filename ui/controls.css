@@ -327,6 +327,9 @@ output {
   margin: 0 0 16px;
   user-select: text;
 }
+.page-error button + p {
+  margin-top: 20px;
+}
 :root[data-theme="pixel"] .page-error {
   clip-path: var(--stair);
   border-color: var(--cyan);

@@ -16,7 +16,9 @@ function run(script, phases) {
         [script, root, phase, covered, quiet],
         {
           stdio: "inherit",
-          timeout: 50000,
+          // Only against a hang: every step inside has a limit of its own.
+          // On a busy computer an ordinary launch takes up to 72 seconds.
+          timeout: 160000,
         },
       );
       if (child.error) throw child.error;

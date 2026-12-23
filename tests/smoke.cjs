@@ -476,7 +476,14 @@ async function test() {
     "restoration target",
   );
   const target = win.contentView.children[0].webContents;
+  // Chromium itself reports a crash after 5–15 seconds when the processor is
+  // busy, in an empty Electron too. The notice still has the usual limit.
+  const gone = new Promise((resolve) =>
+    target.once("render-process-gone", () => resolve(true)),
+  );
   target.forcefullyCrashRenderer();
+  if (!(await Promise.race([gone, wait(60000, false)])))
+    throw Error("timeout: crash event");
   await until(
     () => ui('document.body.innerText.includes("Процесс страницы")'),
     "crash notice",
