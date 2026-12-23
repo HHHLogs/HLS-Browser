@@ -268,6 +268,7 @@ export class Tabs extends Workspace<Tab> {
   recentlyClosed() {
     return this.closed.map(({ id, url, title, page }) => ({
       id,
+      url,
       title: url
         ? pageTitle(url, title)
         : this.ctx.profile.translate(pages[page]),
@@ -699,6 +700,7 @@ export class Tabs extends Workspace<Tab> {
       this.ctx.network.recovery.cancel(contentsId);
       this.ctx.encrypted.begin(contentsId);
       this.ctx.logins.drop(contentsId);
+      this.ctx.siteLogins.begin(contentsId);
       clearTimeout(silence);
       this.vanished(t, view);
     });
@@ -715,9 +717,29 @@ export class Tabs extends Workspace<Tab> {
     this.bind(w);
     this.ctx.network.metrics.bind(w);
     this.ctx.places.bind(w);
+    // Where the page is going to: it may ask for a login before it opens.
+    let heading = "";
+    w.on("did-redirect-navigation", (e) => {
+      if (e.isMainFrame) heading = e.url;
+    });
+    w.on("login", (event, { url }, server, answer) => {
+      const shown = [heading, w.getURL()];
+      if (
+        !valid() ||
+        !this.ctx.siteLogins.ask(contentsId, { url, ...server }, shown, answer)
+      )
+        return;
+      event.preventDefault();
+      // The site has answered. Now it waits for the user.
+      clearTimeout(silence);
+      sync();
+    });
     w.on("did-start-navigation", (e) => {
       if (e.isMainFrame) t.safeGet = undefined;
       if (e.isMainFrame && !e.isSameDocument) {
+        heading = e.url;
+        this.ctx.siteLogins.begin(contentsId);
+        sync();
         t.blocked = undefined;
         t.stopped = 0;
         t.localReported = false;

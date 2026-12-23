@@ -196,7 +196,10 @@ function createDrawer(send) {
                     : key === "extensions"
                       ? extensions()
                       : key === "overview"
-                        ? overview()
+                        ? overview(
+                            data.items,
+                            changed ? "" : body.querySelector(".filter")?.value,
+                          )
                         : library(key, data.items, changed ? null : body);
       body.replaceChildren(section);
       if (!changed && filter && section.querySelector(".filter")) {
@@ -247,26 +250,61 @@ function createDrawer(send) {
       tick(last);
     }
   }
-  function overview() {
-    const section = el("section");
-    section.append(el("h1", tr("Все вкладки")));
-    for (const t of state.tabs) {
+  function overview({ others, closed }, query = "") {
+    const section = el("section"),
+      input = el("input", null, "filter"),
+      found = el("div");
+    input.type = "search";
+    input.placeholder = input.ariaLabel = tr("Поиск по вкладкам");
+    input.value = query;
+    const open = (title, run, ...rest) => {
       const choose = button(
-        t.title,
+        title,
         () => {
           select("");
-          send("select", t.id);
+          run();
         },
         "truncate",
       );
-      if (t.id === state.active) choose.prepend(icon("check"));
-      section.append(
-        row(
-          choose,
+      return [choose, row(choose, ...rest)];
+    };
+    const list = () => {
+      found.replaceChildren();
+      const group = (heading, tabs, draw) => {
+        const matches = findTabs(tabs, input.value);
+        if (!matches.length) return;
+        if (heading) found.append(el("h2", tr(heading)));
+        found.append(...matches.map(draw));
+      };
+      group("", state.tabs, (t) => {
+        const [choose, line] = open(
+          t.title,
+          () => send("select", t.id),
           button("×", () => send("close", t.id)),
-        ),
+        );
+        if (t.id === state.active) choose.prepend(icon("check"));
+        return line;
+      });
+      group(
+        "В других окнах",
+        others,
+        (t) => open(t.title, () => send("showTab", t.window, t.id))[1],
       );
-    }
+      group(
+        "Недавно закрытые",
+        closed,
+        (t) => open(t.title, () => send("reopen", t.id))[1],
+      );
+      if (!found.children.length)
+        found.append(el("p", tr("Ничего не найдено")));
+    };
+    input.oninput = list;
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") found.querySelector("button")?.click();
+      if (e.key === "Escape") select("");
+    };
+    list();
+    section.append(el("h1", tr("Все вкладки")), input, found);
     return section;
   }
   function extensions() {
@@ -309,6 +347,9 @@ function createDrawer(send) {
     },
     render,
     select,
+    focusFilter() {
+      body.querySelector(".filter")?.focus();
+    },
     security() {
       if (key !== "security") return;
       const scroll = body.scrollTop;
@@ -316,7 +357,8 @@ function createDrawer(send) {
       body.scrollTop = scroll;
     },
     sync(s, tabsChanged) {
-      if (key === "overview" && tabsChanged) body.replaceChildren(overview());
+      // Closed tabs and other windows are known only to the main process.
+      if (key === "overview" && tabsChanged) send("panel", "overview");
       if (key === "settings") syncNightSettings(s.settings, body);
       // The open panel follows the active page.
       const page = s.tabs.find((t) => t.id === s.active);

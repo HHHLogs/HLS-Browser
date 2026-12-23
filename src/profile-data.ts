@@ -144,7 +144,10 @@ export function transfers(input: unknown): Transfer[] {
     }));
 }
 
-async function parse(file: string, seal?: TextSeal) {
+export type SavedProfile = Record<string, unknown> & {
+  settings: Record<string, unknown>;
+};
+async function parse(file: string, seal?: TextSeal): Promise<SavedProfile> {
   let object: unknown = JSON.parse(await readFile(file, "utf8"));
   if (record(object) && typeof object.sealed === "string") {
     // Closed for another user, or Windows cannot open its keys now.
@@ -153,9 +156,7 @@ async function parse(file: string, seal?: TextSeal) {
   }
   if (!record(object) || !record(object.settings))
     throw new SyntaxError("Invalid profile format");
-  return { ...object, settings: object.settings } as Record<string, unknown> & {
-    settings: Record<string, unknown>;
-  };
+  return { ...object, settings: object.settings };
 }
 export async function loadSnapshot(file: string, seal?: TextSeal) {
   let damaged = false;

@@ -59,7 +59,9 @@ import { Tabs } from "./tabs";
 import { requestDefaultBrowser } from "./default-browser";
 import { appearance, change, Profile, systemLanguage } from "./settings";
 import { type Link, remember, pageTitle } from "./library";
+import { CopyDesk, type Prompt } from "./copy-desk";
 import { Migration } from "./migration";
+import { ProfileCopy } from "./profile-copy";
 import { localDisk, OtherBrowsers } from "./other-browsers";
 import {
   adoptBookmarks,
@@ -462,6 +464,31 @@ export class Browser {
       report: (state) => this.send("moveState", state),
     },
   );
+  private copies = new CopyDesk(
+    {
+      profile: regular.profile,
+      tr: (text) => this.tr(text),
+      prompt: (question) => this.prompt(question),
+      ask: (...content) => this.ask(...content),
+      notice: (text) => this.send("notice", text),
+      pickFile: (kind) => this.pickFile(kind),
+      placeCopy: (kind) => this.placeCopy(kind),
+      openTabs: (tabs) => this.standard.adopt(tabs),
+      snapshot,
+      changed: () => {
+        for (const scope of ["history", "bookmarks"]) regular.update(scope);
+        regular.update();
+      },
+      restart: () => {
+        // A link from the first start must not open once more.
+        app.relaunch({
+          args: process.argv.slice(1).filter((arg) => !web(arg)),
+        });
+        app.quit();
+      },
+    },
+    new ProfileCopy(vaultPath),
+  );
   private closeOnWake = false;
   private shellShot?: string;
   private shot?: Shot;
@@ -480,29 +507,36 @@ export class Browser {
     this.ctx.logins.remember(origin, login);
     this.ctx.profile.schedule();
   }
-  async pickFile(kind: "passwords" | "copy") {
+  async pickFile(kind: "passwords" | "copy" | "profile") {
+    const [title, name, ...extensions] = {
+      passwords: [
+        "Выберите файл с паролями из другого браузера",
+        "CSV, TXT",
+        "csv",
+        "txt",
+      ],
+      copy: ["Выберите копию хранилища", "HLS Vault", "hlsvault", "bin"],
+      profile: ["Выберите копию профиля", "HLS Browser", "hlsprofile"],
+    }[kind];
     const { canceled, filePaths } = await dialog.showOpenDialog(this.win, {
-      title: this.tr(
-        kind === "copy"
-          ? "Выберите копию хранилища"
-          : "Выберите файл с паролями из другого браузера",
-      ),
-      filters:
-        kind === "copy"
-          ? [{ name: "HLS Vault", extensions: ["hlsvault", "bin"] }]
-          : [{ name: "CSV, TXT", extensions: ["csv", "txt"] }],
+      title: this.tr(title),
+      filters: [{ name, extensions }],
       properties: ["openFile"],
     });
     return canceled ? undefined : filePaths[0];
   }
-  async placeCopy() {
+  async placeCopy(kind: "vault" | "profile" = "vault") {
+    const [title, name] =
+      kind === "vault"
+        ? ["Куда сохранить копию хранилища", "HLS Vault"]
+        : ["Куда сохранить копию профиля", "HLS Browser"];
     const { canceled, filePath } = await dialog.showSaveDialog(this.win, {
-      title: this.tr("Куда сохранить копию хранилища"),
+      title: this.tr(title),
       defaultPath: path.join(
         app.getPath("documents"),
-        "HLS Vault " + new Date().toISOString().slice(0, 10) + ".hlsvault",
+        name + " " + new Date().toISOString().slice(0, 10) + ".hls" + kind,
       ),
-      filters: [{ name: "HLS Vault", extensions: ["hlsvault"] }],
+      filters: [{ name, extensions: ["hls" + kind] }],
       properties: ["showOverwriteConfirmation"],
     });
     return canceled ? undefined : filePath;
@@ -630,8 +664,30 @@ export class Browser {
           ? this.ctx.downloads.list()
           : key === "bookmarks" || key === "history"
             ? p[key]
-            : [];
+            : key === "overview"
+              ? this.elsewhere()
+              : [];
     this.send("panelData", { key, items });
+  }
+  // Tabs of other windows and those closed not long ago.
+  private elsewhere() {
+    const others = [...windows].filter(
+      (b) =>
+        b !== this &&
+        b.ctx.incognito === this.ctx.incognito &&
+        !b.win.isDestroyed(),
+    );
+    return {
+      others: others.flatMap((b) =>
+        b.tabs.items.map(({ id, title, url }) => ({
+          id,
+          title,
+          url,
+          window: b.win.id,
+        })),
+      ),
+      closed: this.tabs.recentlyClosed(),
+    };
   }
   get securityOpen() {
     return this.panel === "security";
@@ -661,27 +717,92 @@ export class Browser {
     this.tabs.layout();
   }
   private confirmedClose = false;
-  private pendingDialog?: (accepted: boolean) => void;
-  private ask(message: string, confirm = "Удалить") {
-    if (this.pendingDialog || this.editing) return Promise.resolve(false);
+  private pendingDialog?: (accepted: boolean, values?: unknown) => void;
+  private async ask(message: string, confirm = "Удалить", cancel?: string) {
+    return !!(await this.question({
+      message: this.tr(message),
+      confirm: this.tr(confirm),
+      cancel: cancel && this.tr(cancel),
+    }));
+  }
+  private prompt({ message, note, fields, confirm }: Prompt) {
+    return this.question({
+      message: this.tr(message),
+      note: note && this.tr(note),
+      confirm: this.tr(confirm),
+      fields: fields.map(({ label, text }) => ({
+        label: this.tr(label),
+        text,
+      })),
+    });
+  }
+  // What the user has typed, or nothing after a refusal.
+  private question(content: {
+    message: string;
+    confirm: string;
+    cancel?: string;
+    note?: string;
+    fields?: Prompt["fields"];
+  }) {
+    if (this.pendingDialog || this.editing) return Promise.resolve(undefined);
     this.menus.hide();
     this.fullscreen.stop();
     this.dismissSuggestions();
     this.tabs.covered = true;
     this.tabs.layout();
     this.win.webContents.focus();
-    return new Promise<boolean>((resolve) => {
-      this.pendingDialog = (value) => {
+    return new Promise<string[] | undefined>((resolve) => {
+      this.pendingDialog = (accepted, values) => {
         this.pendingDialog = undefined;
         this.tabs.covered = false;
         this.tabs.layout();
-        resolve(value);
+        const typed = Array.isArray(values) ? values : [];
+        resolve(
+          accepted
+            ? (content.fields ?? []).map((_, i) => String(typed[i] ?? ""))
+            : undefined,
+        );
       };
-      this.send("dialog", {
-        message: this.tr(message),
-        confirm: this.tr(confirm),
-      });
+      this.send("dialog", content);
     });
+  }
+  private loginAsked = 0;
+  // The page of the active tab may be waiting for a login.
+  private async askLogin() {
+    const page = this.tabs.current,
+      { siteLogins } = this.ctx;
+    const asked =
+      page && !page.isDestroyed() ? siteLogins.waiting(page.id) : undefined;
+    if (this.loginAsked) {
+      // The site does not wait any more.
+      if (asked?.id !== this.loginAsked) this.send("dialogClose");
+      return;
+    }
+    if (!asked || this.blocked() || this.tools.name) return;
+    this.loginAsked = asked.id;
+    const typed = await this.prompt({
+      message:
+        this.tr(
+          asked.proxy ? "Прокси-сервер просит войти:" : "Сайт просит войти:",
+        ) +
+        "\n" +
+        asked.host,
+      note: [
+        ...(asked.again ? ["Неверный логин или пароль."] : []),
+        ...(asked.safe
+          ? []
+          : [
+              "Соединение не защищено: логин и пароль могут прочитать по пути.",
+            ]),
+      ]
+        .map(this.tr)
+        .join(" "),
+      fields: [{ label: "Логин", text: true }, { label: "Пароль" }],
+      confirm: "Войти",
+    });
+    this.loginAsked = 0;
+    siteLogins.answer(asked.id, typed && [typed[0], typed[1]]);
+    this.render();
   }
   get tr() {
     return (text: string) => this.ctx.profile.translate(text);
@@ -940,6 +1061,7 @@ export class Browser {
       chromium: process.versions.chrome,
       softwareGraphics,
     });
+    void this.askLogin();
   }
   private reportTransfers() {
     const report = this.ctx.downloads.summary;
@@ -1236,7 +1358,7 @@ export class Browser {
       return;
     }
     if (this.pendingDialog) {
-      if (action === "answer") this.pendingDialog(a === true);
+      if (action === "answer") this.pendingDialog(a === true, b);
       return;
     }
     if (
@@ -1736,6 +1858,28 @@ export class Browser {
         return;
       case "refreshLists":
         if (!ctx.incognito) await lists.check();
+        return;
+      case "tabSearch":
+        if (this.inPixel) return;
+        this.panel = "overview";
+        this.panelData();
+        win.webContents.focus();
+        return this.send("focusFilter");
+      case "showTab": {
+        const owner = [...windows].find(
+          (o) => o.win.id === a && o.ctx.incognito === ctx.incognito,
+        );
+        const found = owner?.tabs.items.find((item) => item.id === b);
+        if (!owner || !found) return;
+        if (owner.win.isMinimized()) owner.win.restore();
+        owner.win.focus();
+        return owner.tabs.select(found);
+      }
+      case "copySave":
+        if (!ctx.incognito) await this.copies.save();
+        return;
+      case "copyRestore":
+        if (!ctx.incognito) await this.copies.restore();
         return;
       case "moveFind":
         if (!ctx.incognito) await this.migration.find();

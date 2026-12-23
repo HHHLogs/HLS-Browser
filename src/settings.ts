@@ -237,6 +237,11 @@ export class Profile {
     const { data, recovered } = await this.storage.load(this.file);
     this.recovered = recovered;
     if (!data) return;
+    this.fill(data);
+    if (data.storage !== layout(this.key) || recovered) await this.flush();
+  }
+  // Takes only what passes the checks: the file may come from anywhere.
+  fill(data: clean.SavedProfile) {
     this.networkProfiles = profilesFrom(data.networkProfiles);
     if (Array.isArray(data.addons))
       this.addons = data.addons.filter(validRecord);
@@ -282,7 +287,6 @@ export class Profile {
         this.siteZoom[origin] = percent;
     }
     this.transfers = clean.transfers(data.transfers);
-    if (data.storage !== layout(this.key) || recovered) await this.flush();
   }
   schedule(scope?: string) {
     if (scope) this.dirty.add(scope);

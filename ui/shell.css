@@ -160,6 +160,17 @@ dialog:not(#welcome)::backdrop {
   line-height: 1.4;
   margin-bottom: 24px;
 }
+#confirm p {
+  margin: -12px 0 18px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+#confirm input {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+}
 #confirm .tools {
   display: flex;
   justify-content: flex-end;

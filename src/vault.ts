@@ -3,10 +3,10 @@ import {
   createDecipheriv,
   randomBytes,
   randomUUID,
-  scrypt,
 } from "node:crypto";
 import { copyFile, readFile, writeFile, rename, rm } from "node:fs/promises";
 import type { WebContents } from "electron";
+import { derive } from "./password-box";
 
 type Entry = { id: string; origin: string; login: string; secret: string };
 const version = Buffer.from("HLSV1");
@@ -18,23 +18,6 @@ export function loginOrigin(value: string) {
       ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
     ? url.origin
     : "";
-}
-function derive(password: string, salt: Buffer) {
-  if (
-    typeof password !== "string" ||
-    password.length < 12 ||
-    password.length > 512
-  )
-    throw Error("master");
-  return new Promise<Buffer>((resolve, reject) =>
-    scrypt(
-      password,
-      salt,
-      32,
-      { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 * 1024 },
-      (e, b) => (e ? reject(e) : resolve(b)),
-    ),
-  );
 }
 export function generatedPassword() {
   return randomBytes(21).toString("base64url") + "!";

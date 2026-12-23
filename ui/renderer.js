@@ -954,6 +954,11 @@ function listsRow() {
   line.id = "lists-row";
   return line;
 }
+function withHint(title, hint) {
+  const info = el("span", tr(title));
+  info.append(el("small", tr(hint)));
+  return info;
+}
 let moved = {};
 // Tabs, bookmarks and passwords of another browser.
 function moveRows() {
@@ -1045,6 +1050,24 @@ function settings(grants, previous) {
       : []),
   );
   if (!state.incognito) group(tr("Перенос из другого браузера"), moveRows());
+  if (!state.incognito)
+    group(
+      tr("Копия профиля"),
+      row(
+        withHint(
+          "Сохранить всё в один файл",
+          "Закладки, вкладки, история, настройки и хранилище паролей. Файл закрыт вашим паролем и откроется на любом компьютере.",
+        ),
+        button(tr("Сохранить"), () => send("copySave")),
+      ),
+      row(
+        withHint(
+          "Восстановить из копии",
+          "Если Windows переустановлена или сброшен её пароль, данные браузера вернёт только такая копия.",
+        ),
+        button(tr("Восстановить"), () => send("copyRestore")),
+      ),
+    );
   group(
     tr("Поисковая система"),
     setting(tr("Поиск по умолчанию"), "engine", state.engines),
@@ -1380,11 +1403,13 @@ listen((topic, data) => {
   }
   if (topic === "state") render(data);
   if (topic === "panelData") drawer.render(data);
+  if (topic === "focusFilter") drawer.focusFilter();
   if (topic === "security") {
     securityReport = data;
     drawer.security();
   }
   if (topic === "dialog") hlsDialog(data);
+  if (topic === "dialogClose") closeDialog();
   if (topic === "menuModel")
     showMenu(
       data.rows,

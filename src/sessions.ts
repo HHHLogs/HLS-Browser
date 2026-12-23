@@ -7,6 +7,7 @@ import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
 import { AdPlaces } from "./ad-places";
 import path from "node:path";
 import { SiteDisguise } from "./disguise";
+import { SiteLogins } from "./http-login";
 import { LoginOffers } from "./login-offers";
 import { HttpsFirst } from "./https-first";
 import { adRules, Shield } from "./shield";
@@ -39,6 +40,7 @@ export class Context {
   readonly encrypted;
   readonly disguise;
   readonly logins;
+  readonly siteLogins = new SiteLogins();
   readonly trust: TrustGuard;
   // Protected sites that answered with a foreign certificate.
   readonly refused = new Set<string>();
