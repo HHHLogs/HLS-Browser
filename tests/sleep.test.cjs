@@ -100,7 +100,7 @@ test("work, calls and permissions of the owner keep a page awake", async () => {
 test("showing advertising is not a reason to stay awake, nor are other tabs", async () => {
   const { sleep, ctx, page } = setup({
     grants: {
-      "https://desk.example": ["unshielded"],
+      "https://desk.example": ["unshielded", "undisguised"],
       "https://other.example": ["notifications"],
     },
   });

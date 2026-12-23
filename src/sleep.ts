@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { harmlessKeys } from "./permissions";
 import type { Context } from "./sessions";
 
 export function excluded(host: string, list: string) {
@@ -83,7 +84,7 @@ export class TabSleep {
       excluded(url.hostname, ctx.profile.settings.sleepExcept) ||
       // A frozen page shows no notifications and loses its link with the
       // signing program. The owner allowed these, so the page stays awake.
-      ctx.profile.grants[url.origin]?.some((key) => key !== "unshielded")
+      ctx.profile.grants[url.origin]?.some((key) => !harmlessKeys.includes(key))
     )
       return true;
     for (const id of ctx.busyRequests.values()) if (id === w.id) return true;

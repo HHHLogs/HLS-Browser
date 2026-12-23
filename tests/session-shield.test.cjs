@@ -165,15 +165,20 @@ test("cookie rules reach both directions; a closed tab does not break them", asy
   const stranger = "https://social.example/like";
   assert.deepEqual(
     await ask("onBeforeSendHeaders", stranger, { requestHeaders }),
-    { requestHeaders: { Accept: "*/*" } },
+    { requestHeaders: { Accept: "*/*", "Sec-GPC": "1" } },
   );
   assert.deepEqual(
     await ask("onHeadersReceived", stranger, { responseHeaders }),
     { responseHeaders: { Server: ["x"] } },
   );
   const own = "https://api.shop.example/";
+  // Its own cookies stay, only the wish of privacy is added.
+  assert.deepEqual(await ask("onBeforeSendHeaders", own, { requestHeaders }), {
+    requestHeaders: { ...requestHeaders, "Sec-GPC": "1" },
+  });
+  const off = setup({ settings: { blockTrackers: false } });
   assert.deepEqual(
-    await ask("onBeforeSendHeaders", own, { requestHeaders }),
+    await off.ask("onBeforeSendHeaders", own, { requestHeaders }),
     {},
   );
   assert.deepEqual(
@@ -183,7 +188,7 @@ test("cookie rules reach both directions; a closed tab does not break them", asy
   page.isDestroyed = () => true;
   assert.deepEqual(
     await ask("onBeforeSendHeaders", stranger, { requestHeaders }),
-    { requestHeaders: { Accept: "*/*" } },
+    { requestHeaders: { Accept: "*/*", "Sec-GPC": "1" } },
   );
 });
 test("sleep learns about each allowed request once, and never about a stopped one", async () => {

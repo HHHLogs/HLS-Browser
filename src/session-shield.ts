@@ -96,11 +96,12 @@ export function installShield(
   });
   session.webRequest.onBeforeSendHeaders(everything, (raw, answer) => {
     const d = describe(raw);
-    const requestHeaders = shield.requestHeaders(
-      d,
-      raw.requestHeaders,
-      prefs(d),
-    );
+    const wishes = prefs(d);
+    const kept = shield.requestHeaders(d, raw.requestHeaders, wishes);
+    const requestHeaders = wishes.blockTrackers
+      ? // "Do not sell or share my data", a wish with legal force in places.
+        { ...(kept ?? raw.requestHeaders), "Sec-GPC": "1" }
+      : kept;
     answer(requestHeaders ? { requestHeaders } : {});
   });
   session.webRequest.onHeadersReceived(everything, (raw, answer) => {

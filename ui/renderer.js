@@ -909,6 +909,10 @@ function settingRow(label, key, options) {
     );
   return row(el("span", label), input);
 }
+function explained(line, text) {
+  line.querySelector("span").append(el("small", tr(text)));
+  return line;
+}
 function listsRow() {
   const { phase, time } = state.lists;
   const text = {
@@ -1061,6 +1065,10 @@ function settings(grants, previous) {
       ? [setting(tr("Сохранять историю"), "saveHistory")]
       : []),
     setting(tr("Открывать сайты только с шифрованием (HTTPS)"), "httpsFirst"),
+    explained(
+      setting(tr("Скрывать приметы компьютера от сайтов"), "disguise"),
+      "Сайты видят обычный компьютер вместо вашей видеокарты, экрана, процессора и памяти. Если банк или программа на сайте просит лишние подтверждения, отключите это для одного сайта в меню слева от адреса.",
+    ),
     setting(tr("Блокировать рекламу"), "adblock"),
     setting(tr("Блокировать счётчики и слежку"), "blockTrackers"),
     setting(tr("Не передавать cookie посторонним сайтам"), "blockCookies"),
@@ -1120,6 +1128,7 @@ function settings(grants, previous) {
                     geolocation: "Геолокация",
                     localPrograms: "Доступ к программам на этом компьютере",
                     unshielded: "Разрешить рекламу и счётчики",
+                    undisguised: "Показывать настоящие приметы компьютера",
                   }[k] || k,
                 ),
               )

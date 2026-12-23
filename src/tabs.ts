@@ -1,3 +1,4 @@
+import path from "node:path";
 import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import { restorable } from "./privacy";
 import { eligiblePage, idleDocument, inactiveMs } from "./memory";
@@ -636,9 +637,15 @@ export class Tabs extends Workspace<Tab> {
         nodeIntegration: false,
         webSecurity: true,
         navigateOnDragDrop: false,
+        // Frames need the disguise too. The sandbox keeps Node away from it.
+        nodeIntegrationInSubFrames: true,
+        preload: path.join(__dirname, "disguise-preload.js"),
       },
     });
     const w = view.webContents;
+    w.ipc.on("disguise", (event, site) => {
+      event.returnValue = this.ctx.disguise.plan(site);
+    });
     const contentsId = w.id;
     w.once("destroyed", () => {
       for (const [key, id] of this.ctx.busyRequests)

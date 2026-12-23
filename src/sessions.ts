@@ -5,6 +5,7 @@ import { Downloads } from "./downloads";
 import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
 import { AdPlaces } from "./ad-places";
+import { SiteDisguise } from "./disguise";
 import { HttpsFirst } from "./https-first";
 import { adRules, Shield } from "./shield";
 import { TrustGuard, type TrustEvent } from "./trust-guard";
@@ -34,6 +35,7 @@ export class Context {
   readonly shield = new Shield();
   readonly places: AdPlaces;
   readonly encrypted;
+  readonly disguise;
   readonly trust: TrustGuard;
   // Protected sites that answered with a foreign certificate.
   readonly refused = new Set<string>();
@@ -95,6 +97,12 @@ export class Context {
       (url) =>
         profile.settings.adblock &&
         !profile.grants[new URL(url).origin]?.includes("unshielded"),
+    );
+    this.disguise = new SiteDisguise(
+      (origin) =>
+        profile.settings.disguise &&
+        !profile.grants[origin]?.includes("undisguised"),
+      () => profile.settings.blockTrackers,
     );
     this.encrypted = new HttpsFirst(() => profile.settings.httpsFirst);
     this.unshield = installShield(
