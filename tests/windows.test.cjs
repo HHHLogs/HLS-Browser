@@ -64,6 +64,7 @@ function partition() {
       onErrorOccurred: nothing,
       onCompleted: nothing,
     },
+    registerPreloadScript: nothing,
     clearData: nothing,
     clearCache: nothing,
     clearAuthCache: nothing,

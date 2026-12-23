@@ -14,6 +14,7 @@ import { record } from "./profile-data";
 import { Rules } from "./filters";
 import { compileApart, download, ListFolder } from "./list-files";
 import { ListUpdates } from "./list-updates";
+import type { Login } from "./password-csv";
 import { ProfileKey } from "./profile-key";
 import { Tidy } from "./tidy";
 import { loadRules, protection } from "./shield";
@@ -458,6 +459,38 @@ export class Browser {
   }
   capture() {
     return pageShot(this.win, this.tabs);
+  }
+  rememberLogin(origin: string, login: string) {
+    if (this.ctx.incognito) return;
+    this.ctx.logins.remember(origin, login);
+    this.ctx.profile.schedule();
+  }
+  async pickFile(kind: "passwords" | "copy") {
+    const { canceled, filePaths } = await dialog.showOpenDialog(this.win, {
+      title: this.tr(
+        kind === "copy"
+          ? "Выберите копию хранилища"
+          : "Выберите файл с паролями из другого браузера",
+      ),
+      filters:
+        kind === "copy"
+          ? [{ name: "HLS Vault", extensions: ["hlsvault", "bin"] }]
+          : [{ name: "CSV, TXT", extensions: ["csv", "txt"] }],
+      properties: ["openFile"],
+    });
+    return canceled ? undefined : filePaths[0];
+  }
+  async placeCopy() {
+    const { canceled, filePath } = await dialog.showSaveDialog(this.win, {
+      title: this.tr("Куда сохранить копию хранилища"),
+      defaultPath: path.join(
+        app.getPath("documents"),
+        "HLS Vault " + new Date().toISOString().slice(0, 10) + ".hlsvault",
+      ),
+      filters: [{ name: "HLS Vault", extensions: ["hlsvault"] }],
+      properties: ["showOverwriteConfirmation"],
+    });
+    return canceled ? undefined : filePath;
   }
   rememberLanguage(to: string) {
     change(this.ctx.profile.settings, "translationTarget", to);
@@ -1709,6 +1742,18 @@ export class Browser {
           ctx.shield.allow(a);
           x.load(t, a);
         }
+        return;
+      case "offerSave": {
+        const login = x.answerOffer("take") as Login | undefined;
+        if (login) await this.tools.save(login);
+        return;
+      }
+      case "offerLater":
+        x.answerOffer("drop");
+        return;
+      case "offerNever":
+        x.answerOffer("never");
+        ctx.profile.schedule();
         return;
       case "openPlain":
         if (t.plain && t.plain === a && t.url === a && t.error) {

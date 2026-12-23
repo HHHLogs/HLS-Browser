@@ -15,6 +15,7 @@ export type Snapshot = Pick<
   | "shortcuts"
   | "grants"
   | "guarded"
+  | "logins"
   | "networkProfiles"
   | "windows"
 > &
@@ -109,6 +110,7 @@ export class Storage {
       shortcuts: p.shortcuts,
       grants: p.grants,
       guarded: p.guarded,
+      logins: p.logins,
       networkProfiles: profilesFrom(p.networkProfiles),
       windows: p.windows,
     };

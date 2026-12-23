@@ -576,6 +576,21 @@ function render(s) {
   $("#zoom").textContent = s.zoom + "%";
 
   $("#bookmark").textContent = s.marked ? "★" : "☆";
+  $("#offer").hidden = !s.offer;
+  if (s.offer) {
+    $("#offer span").textContent =
+      tr("Сохранить пароль в HLS Vault?") +
+      " " +
+      new URL(s.offer.origin).host +
+      " · " +
+      s.offer.login;
+    for (const [action, label] of Object.entries({
+      offerSave: "Сохранить",
+      offerLater: "Не сейчас",
+      offerNever: "Не для этого сайта",
+    }))
+      $("#offer [data-action=" + action + "]").textContent = tr(label);
+  }
   $("#find").hidden = !s.finding;
   if (!s.finding) {
     needle.value = "";
@@ -1090,6 +1105,10 @@ function settings(grants, previous) {
           explained(
             setting(tr("Хранить историю"), "historyDays", [0, 90, 30, 7, 1]),
             "История, закладки и открытые вкладки хранятся на диске в зашифрованном виде. Прочитать их может только ваша учётная запись Windows.",
+          ),
+          setting(
+            tr("Предлагать сохранять пароли в HLS Vault"),
+            "savePasswords",
           ),
           setting(
             tr("Удалять историю и список загрузок при закрытии браузера"),

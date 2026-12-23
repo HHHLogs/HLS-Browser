@@ -102,7 +102,9 @@ test("a damaged key is restored from its copy, a lost one is put aside", async (
   assert.deepEqual([...(await new ProfileKey(file, box()).obtain())], [...key]);
   // Windows has a newer key of its own: both files are closed again.
   const times = async () =>
-    Promise.all([file, file + ".bak"].map(async (x) => (await stat(x)).mtimeMs));
+    Promise.all(
+      [file, file + ".bak"].map(async (x) => (await stat(x)).mtimeMs),
+    );
   const before = await times();
   const same = await new ProfileKey(file, box("a", true, true)).obtain();
   assert.deepEqual([...same], [...key]);
@@ -130,6 +132,7 @@ const secretive = (p) => {
   p.bookmarks = [{ url: "https://secret-mark.example/", title: "Закладка" }];
   p.windows = [{ urls: ["https://secret-tab.example/"], index: 0 }];
   p.grants = { "https://secret-grant.example": ["media"] };
+  p.logins.never.push("https://secret-never.example");
   p.icons = { "https://secret-icon.example": "data:image/png;base64,QUJD" };
   p.settings.sleepExcept = "secret-setting.example";
   p.transfers = [
@@ -144,6 +147,7 @@ const secretive = (p) => {
   ];
 };
 const parts = [
+  "logins",
   "history",
   "bookmarks",
   "windows",

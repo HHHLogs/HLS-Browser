@@ -303,6 +303,21 @@ export class Tabs extends Workspace<Tab> {
   get current() {
     return this.active?.view?.webContents;
   }
+  // A password of this tab that waits for the user's answer.
+  get offer() {
+    const page = this.current;
+    return page && !page.isDestroyed()
+      ? this.ctx.logins.waiting(page.id)
+      : undefined;
+  }
+  answerOffer(answer: "take" | "drop" | "never") {
+    const page = this.current;
+    if (!page) return;
+    const login = this.ctx.logins[answer](page.id);
+    this.layout();
+    this.changed();
+    return login || undefined;
+  }
   // Older sessions have URLs only. Resolve labels without waking sleeping tabs.
   private knownTitle(url: string) {
     const p = this.ctx.profile;
@@ -376,7 +391,8 @@ export class Tabs extends Workspace<Tab> {
       this.fullscreenInset ??
       92 +
         (this.ctx.profile.settings.bookmarkBar ? 32 : 0) +
-        (this.finding ? 36 : 0);
+        (this.finding ? 36 : 0) +
+        (this.offer ? 40 : 0);
     this.overlay?.(
       !x && !this.covered && !this.deep && this.fullscreenInset === undefined
         ? view
@@ -646,12 +662,26 @@ export class Tabs extends Workspace<Tab> {
     w.ipc.on("disguise", (event, site) => {
       event.returnValue = this.ctx.disguise.plan(site);
     });
+    // The page and the one before it: a sign-in is reported on leaving.
+    let origins: string[] = [];
+    w.on("did-navigate", (_, url) => {
+      if (web(url)) origins = [new URL(url).origin, ...origins].slice(0, 2);
+    });
+    w.ipc.on("login", (event, found) => {
+      const frame = event.senderFrame;
+      if (frame && frame !== w.mainFrame) return;
+      if (valid() && this.ctx.logins.notice(contentsId, found, origins)) {
+        if (t === this.active) this.layout();
+        sync();
+      }
+    });
     const contentsId = w.id;
     w.once("destroyed", () => {
       for (const [key, id] of this.ctx.busyRequests)
         if (id === contentsId) this.ctx.busyRequests.delete(key);
       this.ctx.network.recovery.cancel(contentsId);
       this.ctx.encrypted.begin(contentsId);
+      this.ctx.logins.drop(contentsId);
       clearTimeout(silence);
       this.vanished(t, view);
     });
@@ -932,6 +962,7 @@ export class Tabs extends Workspace<Tab> {
       forward: h?.canGoForward() || this.active.resume?.direction === "forward",
       zoom: Math.round((w?.zoomFactor || 1) * 100),
       finding: this.finding,
+      offer: this.offer,
       tabs: this.items.map(
         ({
           id,

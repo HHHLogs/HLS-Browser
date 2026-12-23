@@ -6,7 +6,16 @@ import type { SecretClipboard } from "./secret-clipboard";
 import { connection, type Shield } from "./shield";
 import { detect, language, translator, type Language } from "./translate";
 import type { PageTranslation } from "./translate";
-import { fillLogin, generatedPassword, loginOrigin, type Vault } from "./vault";
+import { basename } from "node:path";
+import { readFile, rm, stat } from "node:fs/promises";
+import { passwordFile, type Login } from "./password-csv";
+import {
+  fillLogin,
+  generatedPassword,
+  loginOrigin,
+  readVault,
+  type Vault,
+} from "./vault";
 
 export type Shot = {
   image: string;
@@ -38,9 +47,31 @@ export interface ToolHost {
   makeRoom(): void;
   capture(): Promise<Shot | undefined>;
   rememberLanguage(to: Language): void;
+  // This password is in the vault: the browser does not offer to save it.
+  rememberLogin(origin: string, login: string): void;
+  // The user chooses a file to read or a place for a new one.
+  pickFile(kind: "passwords" | "copy"): Promise<string | undefined>;
+  placeCopy(): Promise<string | undefined>;
   send(topic: string, data?: unknown): void;
 }
-type Tool = { name: string; tab: number; url?: string; selection: string };
+type Tool = {
+  name: string;
+  tab: number;
+  url?: string;
+  selection: string;
+  // Waits for the master password.
+  saving?: Login;
+  // Files chosen by the user while this tool is open.
+  copy?: string;
+  imported?: string;
+};
+const largest = 20 * 1024 * 1024;
+const failures: Record<string, string> = {
+  zip: "Это архив. Распакуйте его и выберите файл с паролями из него.",
+  text: "Это не файл с паролями",
+  format: "В файле нет столбцов с адресом, логином и паролем",
+  capacity: "В хранилище не осталось места",
+};
 const names = ["sleep", "vault", "translate", "shield"];
 const isLanguage = (value: unknown): value is Language =>
   value === "ru" || value === "en";
@@ -75,7 +106,11 @@ export class ToolDesk {
     this.host.tabs.covered = false;
     this.host.tabs.layout();
   }
-  async open(name: unknown, selection: unknown = "") {
+  // The user agreed to keep the password of a sign-in.
+  save(login: Login) {
+    return this.open("vault", "", login);
+  }
+  async open(name: unknown, selection: unknown = "", saving?: Login) {
     this.close();
     const { host } = this;
     if (
@@ -93,6 +128,7 @@ export class ToolDesk {
       tab: t.id,
       url: w?.getURL(),
       selection: selection.slice(0, 12000),
+      saving,
     });
     const shot = await host.capture();
     if (this.tool !== tool || host.win.isDestroyed()) return;
@@ -109,6 +145,7 @@ export class ToolDesk {
       counts: host.ctx.shield.counts,
       translated: t.translation?.translated,
       selected: !!tool.selection,
+      saving: saving && { origin: saving.origin, login: saving.login },
     });
     if (name === "translate" && w) {
       const from = tool.selection
@@ -130,7 +167,8 @@ export class ToolDesk {
         "vaultList",
         vault.list(id).filter((e) => !host.ctx.incognito || e.origin === here),
       );
-    } catch {
+      await this.keep(tool);
+    } catch (e) {
       // The reason may contain what was typed. Only a fixed text leaves here.
       if (this.tool === tool)
         host.send(
@@ -139,9 +177,30 @@ export class ToolDesk {
             ? "Нет подходящей формы входа с тем же источником"
             : action === "unlock"
               ? "Неверный мастер-пароль или повреждённое хранилище"
-              : "Проверьте данные и доступ к хранилищу",
+              : ((e instanceof Error && failures[e.message]) ??
+                (action === "restore"
+                  ? "Неверный мастер-пароль копии или повреждённый файл"
+                  : "Проверьте данные и доступ к хранилищу")),
         );
     }
+  }
+  // The password of the sign-in goes in right after the vault opens.
+  private async keep(tool: Tool) {
+    const { host, vault } = this,
+      { saving } = tool;
+    if (!saving) return;
+    tool.saving = undefined;
+    await vault.add(host.win.id, [saving], true);
+    host.rememberLogin(saving.origin, saving.login);
+    host.send("vaultList", vault.list(host.win.id));
+    host.send("vaultMessage", "Пароль сохранён");
+  }
+  private async take(items: Login[], details: Record<string, unknown>) {
+    const { host, vault } = this;
+    const result = await vault.add(host.win.id, items);
+    for (const { origin, login } of items) host.rememberLogin(origin, login);
+    host.send("vaultImported", { ...result, ...details });
+    return true;
   }
   // True when the list has to be shown again.
   private async vaultStep(action: unknown, value: unknown, tool: Tool) {
@@ -161,6 +220,44 @@ export class ToolDesk {
         if (secret || !record(value)) throw Error("private");
         await vault.update(id, value, action === "delete");
         return true;
+      case "import": {
+        if (secret || !vault.open(id)) throw Error("private");
+        const file = await host.pickFile("passwords");
+        if (!file || this.tool !== tool) return false;
+        if ((await stat(file)).size > largest) throw Error("text");
+        const { items, skipped } = passwordFile.read(await readFile(file));
+        tool.imported = file;
+        return this.take(items, { skipped, file: basename(file) });
+      }
+      case "forget":
+        // The file of the import only, after the user asked for it.
+        if (!tool.imported) return false;
+        await rm(tool.imported);
+        tool.imported = undefined;
+        host.send("vaultMessage", "Файл с паролями удалён");
+        return false;
+      case "backup": {
+        if (secret || !vault.open(id)) throw Error("private");
+        const target = await host.placeCopy();
+        if (!target) return false;
+        await vault.copyTo(target);
+        host.send(
+          "vaultMessage",
+          "Копия сохранена. Она открывается вашим мастер-паролем.",
+        );
+        return false;
+      }
+      case "pickCopy":
+        if (secret || !vault.open(id)) throw Error("private");
+        tool.copy = await host.pickFile("copy");
+        if (tool.copy && this.tool === tool)
+          host.send("vaultCopy", basename(tool.copy));
+        return false;
+      case "restore":
+        if (secret || !tool.copy) throw Error("private");
+        return this.take(await readVault(tool.copy, String(value)), {
+          skipped: 0,
+        });
       case "generate":
         if (vault.open(id) && !secret)
           host.send("generated", generatedPassword());
@@ -179,6 +276,7 @@ export class ToolDesk {
           !(await fillLogin(page, entry))
         )
           throw Error("form");
+        host.rememberLogin(entry.origin, entry.login);
         if (this.tool === tool) this.close();
       }
     }

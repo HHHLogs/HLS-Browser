@@ -5,7 +5,9 @@ import { Downloads } from "./downloads";
 import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
 import { AdPlaces } from "./ad-places";
+import path from "node:path";
 import { SiteDisguise } from "./disguise";
+import { LoginOffers } from "./login-offers";
 import { HttpsFirst } from "./https-first";
 import { adRules, Shield } from "./shield";
 import { TrustGuard, type TrustEvent } from "./trust-guard";
@@ -36,6 +38,7 @@ export class Context {
   readonly places: AdPlaces;
   readonly encrypted;
   readonly disguise;
+  readonly logins;
   readonly trust: TrustGuard;
   // Protected sites that answered with a foreign certificate.
   readonly refused = new Set<string>();
@@ -104,6 +107,17 @@ export class Context {
         !profile.grants[origin]?.includes("undisguised"),
       () => profile.settings.blockTrackers,
     );
+    this.logins = new LoginOffers(
+      profile.logins,
+      () => !incognito && profile.settings.savePasswords,
+      () => this.update(),
+    );
+    if (!incognito)
+      s.registerPreloadScript({
+        type: "frame",
+        id: "sign-in",
+        filePath: path.join(__dirname, "login-preload.js"),
+      });
     this.encrypted = new HttpsFirst(() => profile.settings.httpsFirst);
     this.unshield = installShield(
       s,

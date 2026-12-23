@@ -618,6 +618,28 @@ dialog:not(#welcome)::backdrop {
   height: 15px;
 }
 
+#offer {
+  flex: 0 0 40px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  border-bottom: var(--hairline);
+  background: var(--panel);
+}
+#offer[hidden] {
+  display: none;
+}
+#offer span {
+  flex: 1;
+  min-width: 0;
+}
+#offer button {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+}
 #bookmarks-bar {
   flex: 0 0 32px;
   min-height: 32px;

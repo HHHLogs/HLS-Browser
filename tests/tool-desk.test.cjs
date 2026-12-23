@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { mkdtemp, rm, readFile } = require("node:fs/promises");
+const { mkdtemp, rm, readFile, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 const { ToolDesk } = require("../dist/tool-desk");
 const { Vault } = require("../dist/vault");
@@ -60,6 +60,9 @@ async function setup(t, { incognito = false, url, engine } = {}) {
       return undefined;
     },
     rememberLanguage: (to) => steps.push(["language", to]),
+    rememberLogin: (origin, login) => steps.push(["login", origin, login]),
+    pickFile: async () => host.file,
+    placeCopy: async () => host.file,
     send: (topic, data) => sent.push([topic, data]),
   };
   const vault = new Vault(file, () => {});
@@ -227,12 +230,126 @@ test("a private window sees only the current site and changes nothing", async (t
     ["save", item],
     ["delete", { id: list[0].id }],
     ["copy", list[0].id],
+    ["import"],
+    ["backup"],
+    ["pickCopy"],
+    ["restore", master],
   ]) {
     own.sent.length = 0;
     await desk.vaultCommand(action, value);
-    assert.match(own.last("vaultMessage"), /Проверьте данные/, action);
+    assert.match(
+      own.last("vaultMessage"),
+      action === "restore" ? /копии/ : /Проверьте данные/,
+      action,
+    );
   }
   assert.deepEqual(copied, []);
+});
+test("the password of a sign-in is kept as soon as the vault opens", async (t) => {
+  const { desk, vault, sent, last, steps } = await setup(t);
+  await desk.save(item);
+  assert.deepEqual(last("toolOpen").saving, {
+    origin: item.origin,
+    login: item.login,
+  });
+  await desk.vaultCommand("create", master);
+  assert.equal(last("vaultMessage"), "Пароль сохранён");
+  const [{ id }] = last("vaultList");
+  assert.equal(vault.entry(7, id).secret, item.secret);
+  assert.deepEqual(steps.at(-1), ["login", item.origin, item.login]);
+  // The site has got a new password: it replaces the old one.
+  await desk.save({ ...item, secret: "another-Pw-23" });
+  await desk.vaultCommand("unlock", "wrong-phrase-000");
+  assert.match(last("vaultMessage"), /Неверный мастер-пароль/);
+  await desk.vaultCommand("unlock", master);
+  assert.equal(vault.entry(7, last("vaultList")[0].id).secret, "another-Pw-23");
+  assert.equal(last("vaultList").length, 1);
+  assert(!JSON.stringify(sent).includes("another-Pw-23"));
+  // Once only.
+  await vault.update(7, { ...last("vaultList")[0], secret: "third-Pw-0000" });
+  await desk.vaultCommand("unlock", master);
+  assert.equal(vault.entry(7, last("vaultList")[0].id).secret, "third-Pw-0000");
+});
+test("passwords come from a file of another browser, and the file can be deleted", async (t) => {
+  const { desk, host, sent, last, file, steps } = await setup(t);
+  const list = path.join(path.dirname(file), "passwords.csv");
+  const message = () => last("vaultMessage");
+  await desk.open("vault");
+  await desk.vaultCommand("import");
+  assert.match(message(), /Проверьте данные/, "locked");
+  await desk.vaultCommand("create", master);
+  sent.length = 0;
+  await desk.vaultCommand("import");
+  await desk.vaultCommand("forget");
+  assert.deepEqual(sent, [], "nothing was chosen");
+  host.file = list;
+  for (const [content, answer] of [
+    ["PK-archive", /архив/],
+    [Buffer.from([1, 0, 2]), /не файл/],
+    ["a,b\n1,2", /нет столбцов/],
+    [Buffer.alloc(21 * 1024 * 1024, 65), /не файл/],
+  ]) {
+    await writeFile(list, content);
+    await desk.vaultCommand("import");
+    assert.match(message(), answer);
+  }
+  await writeFile(
+    list,
+    "url,username,password\nhttps://a.example,ann,secret-A\nandroid://x,b,c\n",
+  );
+  await desk.vaultCommand("import");
+  assert.deepEqual(last("vaultImported"), {
+    added: 1,
+    same: 0,
+    different: 0,
+    skipped: 1,
+    file: "passwords.csv",
+  });
+  assert.equal(last("vaultList")[0].login, "ann");
+  assert.deepEqual(steps.at(-1), ["login", "https://a.example", "ann"]);
+  assert(!JSON.stringify(sent).includes("secret-A"));
+  await desk.vaultCommand("forget");
+  assert.equal(message(), "Файл с паролями удалён");
+  await assert.rejects(readFile(list), { code: "ENOENT" });
+});
+test("a copy of the vault opens with the password it was made with", async (t) => {
+  const old = await setup(t),
+    fresh = await setup(t),
+    copy = path.join(path.dirname(old.file), "copy.hlsvault");
+  await old.desk.open("vault");
+  await old.desk.vaultCommand("backup");
+  assert.match(old.last("vaultMessage"), /Проверьте данные/);
+  await old.desk.vaultCommand("create", master);
+  await old.desk.vaultCommand("save", item);
+  old.sent.length = 0;
+  await old.desk.vaultCommand("backup");
+  assert.deepEqual(old.sent, [], "no place was chosen");
+  old.host.file = copy;
+  await old.desk.vaultCommand("backup");
+  assert.match(old.last("vaultMessage"), /Копия сохранена/);
+
+  const { desk, host, last } = fresh;
+  await desk.open("vault");
+  await desk.vaultCommand("pickCopy");
+  assert.match(last("vaultMessage"), /Проверьте данные/);
+  await desk.vaultCommand("create", master + "-new");
+  await desk.vaultCommand("pickCopy");
+  assert.equal(last("vaultCopy"), undefined);
+  await desk.vaultCommand("restore", master);
+  assert.match(last("vaultMessage"), /мастер-пароль копии/);
+  host.file = copy;
+  await desk.vaultCommand("pickCopy");
+  assert.equal(last("vaultCopy"), "copy.hlsvault");
+  await desk.vaultCommand("restore", master + "-new");
+  assert.match(last("vaultMessage"), /мастер-пароль копии/);
+  await desk.vaultCommand("restore", master);
+  assert.deepEqual(last("vaultImported"), {
+    added: 1,
+    same: 0,
+    different: 0,
+    skipped: 0,
+  });
+  assert.equal(last("vaultList")[0].login, item.login);
 });
 test("translation starts only from a page and only between two languages", async (t) => {
   const { desk, host, page, steps, last, translation } = await setup(t);

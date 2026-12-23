@@ -1,3 +1,4 @@
+import { loginMemory } from "./login-offers";
 import { layout, Storage } from "./storage";
 import { sessionSnapshot, restorable } from "./privacy";
 import { profilesFrom, type NetworkProfile } from "./network-profile";
@@ -39,6 +40,7 @@ export const defaults = {
   historyDays: 0,
   exitHistory: false,
   exitSites: false,
+  savePasswords: true,
   suggest: true,
   bookmarkBar: false,
   engine: "Google" as keyof typeof engines,
@@ -167,6 +169,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "disguise" ||
       key === "exitHistory" ||
       key === "exitSites" ||
+      key === "savePasswords" ||
       key === "home" ||
       key === "suggest" ||
       key === "bookmarkBar" ||
@@ -215,6 +218,8 @@ export class Profile {
   siteZoom: Record<string, number> = {};
   // Sites the user asked to protect from a replaced certificate.
   guarded: Guarded = {};
+  // Which sign-ins are in the vault and which sites must not be asked about.
+  logins = loginMemory(undefined);
   windows: SavedSpace[] = [];
   private readonly storage: Storage;
   private dirty = new Set<string>();
@@ -262,6 +267,7 @@ export class Profile {
       : [];
     this.grants = clean.grants(data.grants);
     Object.assign(this.guarded, clean.guarded(data.guarded));
+    Object.assign(this.logins, loginMemory(data.logins));
     for (const [origin, percent] of Object.entries(data.siteZoom ?? {}).slice(
       -300,
     )) {

@@ -8,6 +8,7 @@ const {
   generatedPassword,
   loginOrigin,
   fillLogin,
+  readVault,
 } = require("../dist/vault");
 const { loadShield, Shield, connection, threat } = require("../dist/shield");
 const { DeepSleepController, due, excluded } = require("../dist/sleep");
@@ -61,6 +62,63 @@ test("Vault ciphertext, edit, reuse, ownership, expiry, integrity", async (t) =>
   await writeFile(file, raw);
   await assert.rejects(v.unlock(1, master, false));
   assert(!v.open(1));
+});
+test("Vault takes many records at once and returns them from a copy", async (t) => {
+  const dir = await mkdtemp(path.join(require("node:os").tmpdir(), "vault-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "vault.bin"),
+    copy = path.join(dir, "copy.hlsvault"),
+    master = generatedPassword(),
+    second = generatedPassword();
+  const v = new Vault(file, () => {});
+  t.after(() => v.lock());
+  const record = (name, secret, login = "ann") => ({
+    origin: "https://" + name + ".example",
+    login,
+    secret,
+  });
+  const secrets = () =>
+    v
+      .list(1)
+      .map((e) => v.entry(1, e.id))
+      .map((e) => e.origin.slice(8, 9) + ":" + e.login + ":" + e.secret)
+      .sort()
+      .join();
+  await v.unlock(1, master, true);
+  await assert.rejects(v.add(2, [record("a", "1")]), "another window");
+  assert.deepEqual(
+    await v.add(1, [record("a", "1"), record("b", "2"), record("a", "1")]),
+    { added: 2, same: 1, different: 0 },
+  );
+  // An older password never replaces the one in use, unless it is asked for.
+  assert.deepEqual(await v.add(1, [record("a", "old"), record("c", "3")]), {
+    added: 1,
+    same: 0,
+    different: 1,
+  });
+  assert.equal(secrets(), "a:ann:1,b:ann:2,c:ann:3");
+  assert.deepEqual(await v.add(1, [record("a", "new")], true), {
+    added: 0,
+    same: 0,
+    different: 1,
+  });
+  await assert.rejects(v.add(1, [record("a", "x"), { origin: "http://a.b" }]));
+  assert.equal(secrets(), "a:ann:new,b:ann:2,c:ann:3");
+  await v.copyTo(copy);
+  assert.deepEqual(await readFile(copy), await readFile(file));
+  // The copy opens on another computer with its own master password.
+  const other = new Vault(path.join(dir, "other.bin"), () => {});
+  t.after(() => other.lock());
+  await other.unlock(1, second, true);
+  await assert.rejects(readVault(copy, second));
+  await assert.rejects(readVault(path.join(dir, "missing"), master));
+  const items = await readVault(copy, master);
+  assert.deepEqual(await other.add(1, items), {
+    added: 3,
+    same: 0,
+    different: 0,
+  });
+  assert.equal(other.list(1).length, 3);
 });
 test("Vault refuses HTTP, credentials in URLs and mismatched origins before page access", async () => {
   assert.equal(
