@@ -15,7 +15,9 @@ const { ServiceMetrics } = require("../dist/service-metrics");
 
 test("resolver is off or strict only, provider allowlist, no automatic fallback", () => {
   const p = new Profile();
+  // Encryption waits for the first answer of a service.
   assert.equal(resolverOptions(p.settings).secureDnsMode, "off");
+  assert.equal(p.settings.dnsChosen, false);
   change(p.settings, "secureDns", true);
   for (const name of Object.keys(providers)) {
     change(p.settings, "dnsProvider", name);

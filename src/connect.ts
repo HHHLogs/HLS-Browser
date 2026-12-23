@@ -11,12 +11,17 @@ export const connectDefaults = {
   dnsBackup: "" as Provider | "",
   secureDns: false,
   dnsProvider: "Cloudflare" as Provider,
+  // Until the user decides, DNS is encrypted whenever a service answers.
+  dnsChosen: false,
   autoRecover: true,
 };
 export function resolverOptions({
   secureDns,
   dnsProvider,
-}: typeof connectDefaults): ConfigureHostResolverOptions {
+}: Pick<
+  typeof connectDefaults,
+  "secureDns" | "dnsProvider"
+>): ConfigureHostResolverOptions {
   if (!Object.hasOwn(providers, dnsProvider))
     throw Error("Unknown DNS provider");
   return {

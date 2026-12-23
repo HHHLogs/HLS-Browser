@@ -51,3 +51,4 @@ run("tests/disguise-ui.cjs", ["disguise"]);
 run("tests/login-ui.cjs", ["login"]);
 run("tests/move-ui.cjs", ["move"]);
 run("tests/comfort-ui.cjs", ["comfort"]);
+run("tests/dns-ui.cjs", ["dns"]);

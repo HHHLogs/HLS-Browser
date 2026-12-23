@@ -5,12 +5,18 @@ import type { Context } from "./sessions";
 import type { Tabs } from "./tabs";
 // The resolver is one for the whole browser, so its state comes from the
 // regular profile even in a private window.
-export function connectionState(tabs: Tabs, panel: string, regular: Context) {
-  const { secureDns, dnsProvider, dnsBackup } = regular.profile.settings;
+export function connectionState(
+  tabs: Tabs,
+  panel: string,
+  regular: Context,
+  secureDns: boolean,
+) {
+  const { dnsProvider, dnsBackup, dnsChosen } = regular.profile.settings;
   const { trial } = regular.network.smart;
   const show = !tabs.ctx.incognito && connectVisible(tabs, panel);
   return {
     secureDns,
+    dnsChosen,
     dnsProvider: trial ?? dnsProvider,
     dnsBackup: tabs.ctx.incognito ? "" : dnsBackup,
     trial: !!trial,

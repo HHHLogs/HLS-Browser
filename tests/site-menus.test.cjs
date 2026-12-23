@@ -189,20 +189,20 @@ test("a private window shows the common resolver and none of its history", () =>
       },
     },
   };
-  const usual = connectionState(tabs, "", regular);
+  const usual = connectionState(tabs, "", regular, true);
   assert.equal(usual.dnsProvider, "a");
   assert.equal(usual.dnsBackup, "b");
   assert.equal(usual.checks, "checks");
   regular.network.smart.trial = "c";
   tabs.ctx.incognito = true;
-  const secret = connectionState(tabs, "smart", regular);
+  const secret = connectionState(tabs, "smart", regular, true);
   assert.equal(secret.dnsProvider, "c");
   assert.equal(secret.trial, true);
   assert.equal(secret.dnsBackup, "");
   assert.equal(secret.checks, undefined);
   assert.equal(secret.groups, undefined);
   tabs.active = { url: "https://a.example/" };
-  assert.equal(connectionState(tabs, "", regular).checks, undefined);
+  assert.equal(connectionState(tabs, "", regular, true).checks, undefined);
 });
 test("measurements come from one page per service and stop with the panel", async () => {
   const page = (service) => ({

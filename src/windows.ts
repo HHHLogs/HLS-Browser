@@ -18,7 +18,9 @@ import type { Login } from "./password-csv";
 import { ProfileKey } from "./profile-key";
 import { Tidy } from "./tidy";
 import { loadRules, protection } from "./shield";
-import { resolverOptions } from "./connect";
+import { providers, resolverOptions } from "./connect";
+import { DnsGuard } from "./dns-guard";
+import { checkEndpoint } from "./resolvers";
 import { DeepSleepController, type Phase } from "./sleep";
 import { Vault } from "./vault";
 import { ToolDesk, type Shot } from "./tool-desk";
@@ -45,6 +47,7 @@ import {
   ClipboardItem,
   shell,
   ipcMain,
+  net,
   powerMonitor,
   safeStorage,
   Menu,
@@ -80,11 +83,19 @@ let desk: SecurityDesk | undefined;
 let updater: Updates | undefined;
 let tidy: Tidy;
 let lists: ListUpdates;
+let dns: DnsGuard;
 // Chromium's own switch for "no requests that nobody asked for".
-const refreshLists = (enabled: boolean) =>
-  lists.schedule(
-    enabled && !app.commandLine.hasSwitch("disable-background-networking"),
-  );
+const quiet = () => app.commandLine.hasSwitch("disable-background-networking");
+const refreshLists = (enabled: boolean) => lists.schedule(enabled && !quiet());
+const reviewDns = () => {
+  if (!quiet()) void dns.review();
+};
+function resolverChanged() {
+  for (const context of contexts()) {
+    void context.session.clearHostResolverCache().catch(() => {});
+    context.network.signal("dns");
+  }
+}
 let softwareGraphics = false;
 const windows = new Set<Browser>();
 let regular: Context;
@@ -185,6 +196,8 @@ function networkSignal(reason: string) {
   clearTimeout(networkTimer);
   const update = () => {
     for (const ctx of contexts()) ctx.network.signal(reason);
+    // Another network may close the way to the service, or open it.
+    if (reason !== "offline" && reason !== "suspend") reviewDns();
   };
   if (reason === "change") networkTimer = setTimeout(update, 400);
   else update();
@@ -278,6 +291,34 @@ export async function launch() {
     clipboard.writeText(text),
   );
   if (process.platform === "win32") roots.start();
+  dns = new DnsGuard(profile.settings, {
+    online: () => net.isOnline(),
+    check: (provider) =>
+      checkEndpoint(
+        regular.session,
+        providers[provider],
+        AbortSignal.timeout(5000),
+      ).catch(() => false),
+    apply: (provider) => {
+      const { settings } = profile;
+      app.configureHostResolver(
+        resolverOptions({
+          secureDns: !!provider,
+          dnsProvider: provider ?? settings.dnsProvider,
+        }),
+      );
+      if (settings.dnsBackup === settings.dnsProvider) settings.dnsBackup = "";
+      resolverChanged();
+      regular.update();
+    },
+    lost: () => {
+      for (const b of windows)
+        b.send(
+          "notice",
+          "Зашифрованный DNS сейчас недоступен. Имена сайтов видит ваш провайдер.",
+        );
+    },
+  });
   regular.network.smart.apply = (dnsProvider) => {
     app.configureHostResolver(
       resolverOptions({ ...profile.settings, secureDns: true, dnsProvider }),
@@ -342,6 +383,7 @@ export async function launch() {
   if (saved.length) for (const state of saved) new Browser(regular, state);
   else new Browser(regular);
   if (pendingLinks.length || wizard) openExternalLink();
+  reviewDns();
 }
 
 export class Browser {
@@ -1017,7 +1059,7 @@ export class Browser {
     else this.tabs.activate();
   }
   private connectionState() {
-    return connectionState(this.tabs, this.panel, regular);
+    return connectionState(this.tabs, this.panel, regular, dns.active);
   }
   send(topic: string, data: unknown = null) {
     if (
@@ -1920,6 +1962,13 @@ export class Browser {
         x.answerOffer("never");
         ctx.profile.schedule();
         return;
+      case "systemDns":
+        // Until the restart: the address asks for it, not the user's taste.
+        dns.pause();
+        ctx.update();
+        w?.reload();
+        if (!w && t.url) x.load(t, t.url);
+        return;
       case "openPlain":
         if (t.plain && t.plain === a && t.url === a && t.error) {
           ctx.encrypted.allow(a);
@@ -2344,11 +2393,9 @@ export class Browser {
             return this.refresh();
           }
           change(s, a, b);
+          dns.chosen();
           if (s.dnsBackup === s.dnsProvider) s.dnsBackup = "";
-          for (const context of contexts()) {
-            void context.session.clearHostResolverCache().catch(() => {});
-            context.network.signal("dns");
-          }
+          resolverChanged();
           ctx.update();
           return;
         }

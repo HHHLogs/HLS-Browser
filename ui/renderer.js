@@ -628,6 +628,16 @@ function render(s) {
             ]
           : []),
       );
+      if (/ERR_(NAME_NOT_RESOLVED|DNS_)/.test(t.error) && s.connect.secureDns)
+        section.append(
+          el(
+            "p",
+            tr(
+              "Имена сайтов HLS узнаёт через зашифрованный DNS. Страница входа Wi‑Fi или сайт внутри офиса могут быть известны только обычному. Тогда имена сайтов увидит ваш провайдер — до перезапуска браузера.",
+            ),
+          ),
+          button(tr("Попробовать обычный DNS"), () => send("systemDns")),
+        );
       if (t.plain)
         section.append(
           button(tr("Открыть без шифрования"), () => send("openPlain", t.url)),

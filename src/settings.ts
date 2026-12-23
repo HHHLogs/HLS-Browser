@@ -160,6 +160,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "smartAuto" ||
       key === "videoDiagnostics" ||
       key === "secureDns" ||
+      key === "dnsChosen" ||
       key === "autoRecover" ||
       key === "saveHistory" ||
       key === "sleepTabs" ||
@@ -255,6 +256,9 @@ export class Profile {
         : null;
     for (const [k, v] of Object.entries(data.settings))
       change(this.settings, k, v);
+    // Before 0.1.7 only the user could turn it on.
+    if (data.settings.dnsChosen === undefined)
+      this.settings.dnsChosen = this.settings.secureDns;
     if (typeof data.settings.directory === "string")
       this.settings.directory = data.settings.directory;
     for (const k of ["history", "bookmarks", "shortcuts"] as const)
