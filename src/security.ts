@@ -2,7 +2,13 @@ import { web } from "./navigation";
 import { category } from "./connect";
 import { russianRoot } from "./cert-info";
 
+// Opening such a site without encryption is the user's decision.
+export const noEncryption = "Сайт не ответил по защищённому соединению (HTTPS)";
 const reasons: [RegExp, string][] = [
+  [
+    /не ответил по защищённому соединению/,
+    "Его можно открыть без шифрования, но тогда всё, что вы прочитаете и введёте, могут увидеть и подменить провайдер или владелец сети Wi-Fi. Не вводите там пароли и данные карт.",
+  ],
   [
     /ERR_CERT_DATE_INVALID|^-201$/,
     "Срок действия сертификата сайта истёк или ещё не начался. Проверьте дату и время на компьютере. Если они верны, ошибка на стороне сайта.",
@@ -62,6 +68,7 @@ export function connectionLabel(
     if (/^-2\d\d$/.test(error)) return "Ошибка TLS";
     if (error.startsWith("Защищённый сайт")) return "Чужой сертификат";
     if (error.startsWith("HLS Shield ·")) return "Опасный сайт";
+    if (error === noEncryption) return "Не защищено";
     if (error.includes("ERR_CERT_DATE_INVALID")) return "Ошибка срока действия";
     if (error.includes("ERR_CERT_COMMON_NAME_INVALID"))
       return "Имя не совпадает";

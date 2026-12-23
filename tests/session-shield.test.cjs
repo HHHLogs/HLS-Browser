@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { installShield } = require("../dist/session-shield");
 const { Shield } = require("../dist/shield");
+const { HttpsFirst } = require("../dist/https-first");
 
 function setup({ grants = {}, settings = {}, proxy = "DIRECT", address } = {}) {
   const handlers = {},
@@ -37,11 +38,13 @@ function setup({ grants = {}, settings = {}, proxy = "DIRECT", address } = {}) {
     httpsOnly: (url) =>
       url.startsWith("http://bank.example/") ? "https" + url.slice(4) : "",
   };
+  const encrypted = new HttpsFirst(() => settings.httpsFirst ?? false);
   const dispose = installShield(
     session,
     profile,
     shield,
     trust,
+    encrypted,
     (raw, reason) =>
       reason
         ? reports.push([raw.webContents, reason, raw.url])
@@ -143,6 +146,17 @@ test("a protected site is opened only over HTTPS", async () => {
     await ask("onBeforeRequest", "https://bank.example/", main),
     {},
   );
+});
+test("other sites are opened with encryption first", async () => {
+  const { ask } = setup({ settings: { httpsFirst: true } });
+  const main = { resourceType: "mainFrame", webContentsId: 3 };
+  const url = "http://news.example/a";
+  const open = (extra) => ask("onBeforeRequest", url, { ...main, ...extra });
+  // A form keeps its address: it must not be sent twice.
+  assert.deepEqual(await open({ method: "POST" }), {});
+  assert.deepEqual(await open({ resourceType: "image" }), {});
+  assert.deepEqual(await open(), { redirectURL: "https://news.example/a" });
+  assert.deepEqual(await open(), { cancel: true });
 });
 test("cookie rules reach both directions; a closed tab does not break them", async () => {
   const { ask, page } = setup();

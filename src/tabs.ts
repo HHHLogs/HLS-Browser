@@ -2,7 +2,7 @@ import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import { restorable } from "./privacy";
 import { eligiblePage, idleDocument, inactiveMs } from "./memory";
 import { watchRenderer } from "./responsiveness";
-import { connectionLabel, explain } from "./security";
+import { connectionLabel, explain, noEncryption } from "./security";
 import { connection, dangerous, threat } from "./shield";
 import { calm } from "./calm";
 import { webRtcPolicy } from "./startup-policy";
@@ -49,6 +49,8 @@ type Tab = TabOptions & {
   // Advertising and tracking requests stopped on the current page.
   stopped?: number;
   localReported?: boolean;
+  // The address without encryption that the user may still open.
+  plain?: string;
   resume?: { direction: "back" | "forward"; trail: Trail };
 };
 type Closed = Omit<Tab, "view" | "error"> & {
@@ -553,6 +555,7 @@ export class Tabs extends Workspace<Tab> {
         // or navigation initiated inside a page. did-fail-load may have fired first.
         if (
           !saved &&
+          !t.plain &&
           this.ctx.profile.settings.connectEnabled &&
           this.ctx.profile.settings.autoRecover &&
           this.visible &&
@@ -641,8 +644,20 @@ export class Tabs extends Workspace<Tab> {
       for (const [key, id] of this.ctx.busyRequests)
         if (id === contentsId) this.ctx.busyRequests.delete(key);
       this.ctx.network.recovery.cancel(contentsId);
+      this.ctx.encrypted.begin(contentsId);
+      clearTimeout(silence);
       this.vanished(t, view);
     });
+    // Some old sites do not even refuse encryption, they keep silent.
+    let silence: NodeJS.Timeout | undefined;
+    const unencrypted = (error: string) => {
+      const plain = this.ctx.encrypted.refused(contentsId, error);
+      if (!plain) return false;
+      t.plain = plain;
+      t.url = plain;
+      this.fail(t, noEncryption);
+      return true;
+    };
     this.bind(w);
     this.ctx.network.metrics.bind(w);
     this.ctx.places.bind(w);
@@ -653,10 +668,17 @@ export class Tabs extends Workspace<Tab> {
         t.stopped = 0;
         t.localReported = false;
         this.ctx.network.recovery.cancel(w.id);
+        this.ctx.encrypted.begin(w.id);
+        t.plain = "";
+        clearTimeout(silence);
+        silence = setTimeout(() => {
+          if (valid() && !t.error && unencrypted("ERR_TIMED_OUT")) w.stop();
+        }, 12000);
       }
     });
     w.setAudioMuted(t.muted);
-    const valid = () => t.view === view && !w.isDestroyed();
+    const valid = () =>
+      t.view === view && !w.isDestroyed() && !this.win.isDestroyed();
     watchRenderer(
       this.win,
       w,
@@ -796,6 +818,7 @@ export class Tabs extends Workspace<Tab> {
       sync();
     };
     w.on("did-navigate", (_, url) => {
+      clearTimeout(silence);
       if (valid()) w.setZoomFactor(zoomFor(this.ctx.profile, url) / 100);
       visited(url);
     });
@@ -849,6 +872,8 @@ export class Tabs extends Workspace<Tab> {
     });
     w.on("did-fail-load", (_, code, reason, url, main) => {
       if (!valid() || !main || code === -3) return;
+      clearTimeout(silence);
+      if (unencrypted(reason)) return;
       if (reason === "ERR_NETWORK_CHANGED") this.ctx.network.signal("change");
       else this.ctx.network.smart.failure(category(reason));
       if (web(url) && t.url !== url) {
@@ -926,6 +951,7 @@ export class Tabs extends Workspace<Tab> {
           error: this.ctx.profile.translate(error),
           explain: this.ctx.profile.translate(explain(error)),
           danger: !!error && dangerous(url),
+          plain: error === noEncryption,
           connection: this.ctx.profile.translate(
             connectionLabel(
               url,

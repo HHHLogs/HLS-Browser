@@ -1691,6 +1691,12 @@ export class Browser {
           x.load(t, a);
         }
         return;
+      case "openPlain":
+        if (t.plain && t.plain === a && t.url === a && t.error) {
+          ctx.encrypted.allow(a);
+          x.load(t, a);
+        }
+        return;
       case "openBlocked":
         if (t.blocked && t.blocked === a) {
           t.blocked = undefined;
@@ -1757,6 +1763,7 @@ export class Browser {
             "Введите адрес HTTP(S) или поисковый запрос",
           );
         x.find(false);
+        if (!/^\s*https?:/i.test(a)) ctx.encrypted.typed(url);
         if (action === "goNew") return x.add(url);
         return x.load(t, url);
       }

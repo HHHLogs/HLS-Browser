@@ -613,6 +613,10 @@ function render(s) {
             ]
           : []),
       );
+      if (t.plain)
+        section.append(
+          button(tr("Открыть без шифрования"), () => send("openPlain", t.url)),
+        );
       if (t.danger)
         section.append(
           el(
@@ -1056,6 +1060,7 @@ function settings(grants, previous) {
     ...(!state.incognito
       ? [setting(tr("Сохранять историю"), "saveHistory")]
       : []),
+    setting(tr("Открывать сайты только с шифрованием (HTTPS)"), "httpsFirst"),
     setting(tr("Блокировать рекламу"), "adblock"),
     setting(tr("Блокировать счётчики и слежку"), "blockTrackers"),
     setting(tr("Не передавать cookie посторонним сайтам"), "blockCookies"),

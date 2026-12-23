@@ -5,6 +5,7 @@ import { Downloads } from "./downloads";
 import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
 import { AdPlaces } from "./ad-places";
+import { HttpsFirst } from "./https-first";
 import { adRules, Shield } from "./shield";
 import { TrustGuard, type TrustEvent } from "./trust-guard";
 import { installShield, type Raw, type Stopped } from "./session-shield";
@@ -32,6 +33,7 @@ export class Context {
   gestures = new WeakMap<Electron.WebContents, GestureLog>();
   readonly shield = new Shield();
   readonly places: AdPlaces;
+  readonly encrypted;
   readonly trust: TrustGuard;
   // Protected sites that answered with a foreign certificate.
   readonly refused = new Set<string>();
@@ -94,11 +96,13 @@ export class Context {
         profile.settings.adblock &&
         !profile.grants[new URL(url).origin]?.includes("unshielded"),
     );
+    this.encrypted = new HttpsFirst(() => profile.settings.httpsFirst);
     this.unshield = installShield(
       s,
       profile,
       this.shield,
       this.trust,
+      this.encrypted,
       (raw, reason) => this.watched(raw, reason),
     );
     this.network = new NetworkEngine(

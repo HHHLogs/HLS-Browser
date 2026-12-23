@@ -1,4 +1,5 @@
 import type { Session, WebContents } from "electron";
+import type { EncryptedFirst } from "./https-first";
 import { LocalGuard, type RequestDetails } from "./local-network";
 import type { Profile } from "./settings";
 import { withoutMarks, type Reason, type Shield } from "./shield";
@@ -43,6 +44,7 @@ export function installShield(
   profile: Pick<Profile, "grants" | "settings">,
   shield: Shield,
   trust: { httpsOnly(url: string): string },
+  encrypted: Pick<EncryptedFirst, "step">,
   report: (raw: Raw, reason?: Stopped) => void,
 ) {
   const local = new LocalGuard(async (host) => {
@@ -72,6 +74,12 @@ export function installShield(
     const next = () => {
       const secure = d.resourceType === "mainFrame" && trust.httpsOnly(d.url);
       if (secure) return answer({ redirectURL: secure });
+      // A sent form is not repeated at another address.
+      if (d.resourceType === "mainFrame" && d.method === "GET") {
+        const { redirect, stop } = encrypted.step(raw.webContentsId, d.url);
+        if (stop) return answer({ cancel: true });
+        if (redirect) return answer({ redirectURL: redirect });
+      }
       const clean =
         d.resourceType === "mainFrame" &&
         d.method === "GET" &&
