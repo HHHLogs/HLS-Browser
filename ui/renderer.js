@@ -954,6 +954,46 @@ function listsRow() {
   line.id = "lists-row";
   return line;
 }
+let moved = {};
+// Tabs, bookmarks and passwords of another browser.
+function moveRows() {
+  const card = el("div");
+  card.id = "move-rows";
+  const line = (title, hint, ...buttons) => {
+    const info = el("span", title);
+    if (hint) info.append(el("small", hint));
+    card.append(row(info, ...buttons));
+  };
+  line(
+    tr("Вкладки и закладки"),
+    tr(
+      "Яндекс Браузер, Chrome и Edge. HLS прочитает их на этом компьютере и никуда не отправит. Перед переносом закройте тот браузер.",
+    ),
+    button(tr("Найти браузеры"), () => send("moveFind")),
+  );
+  for (const { id, browser, profile } of moved.found ?? [])
+    line(
+      tr(browser) + " · " + profile,
+      "",
+      button(tr("Вкладки"), () => send("moveTake", "tabs", id)),
+      button(tr("Закладки"), () => send("moveTake", "bookmarks", id)),
+    );
+  if (moved.message) {
+    const note = row(
+      el("strong", tr(moved.message) + (moved.count ? " " + moved.count : "")),
+    );
+    note.role = "status";
+    card.append(note);
+  }
+  line(
+    tr("Пароли"),
+    tr(
+      "В Яндекс Браузере откройте Настройки → Пароли и данные, в меню выберите «Экспортировать пароли» и сохраните текстовый файл. Затем откройте HLS Vault и нажмите «Импорт паролей из файла».",
+    ),
+    button(tr("Открыть HLS Vault"), () => send("tool", "vault")),
+  );
+  return card;
+}
 function settings(grants, previous) {
   const section = el("section", null, "settings-page");
   section.append(el("h1", tr("Настройки")));
@@ -1004,6 +1044,7 @@ function settings(grants, previous) {
         ]
       : []),
   );
+  if (!state.incognito) group(tr("Перенос из другого браузера"), moveRows());
   group(
     tr("Поисковая система"),
     setting(tr("Поиск по умолчанию"), "engine", state.engines),
@@ -1256,6 +1297,10 @@ listen((topic, data) => {
   if (topic === "listStatus" && state) {
     state.lists = data;
     $("#lists-row")?.replaceWith(listsRow());
+  }
+  if (topic === "moveState" && state) {
+    moved = { ...data, found: data.found ?? moved.found };
+    $("#move-rows")?.replaceWith(moveRows());
   }
   if (topic === "updateStatus" && state?.update) {
     state.update = data;

@@ -15,6 +15,7 @@ import { zoomFor } from "./zoom";
 import { trail, type Trail } from "./trail";
 import { Workspace } from "./workspace";
 import { favicon, pageTitle, remember } from "./library";
+import type { ForeignTab } from "./snss";
 import { web } from "./navigation";
 import type { Context } from "./sessions";
 
@@ -348,6 +349,22 @@ export class Tabs extends Workspace<Tab> {
     if (select) this.select(t);
     else if (this.active) this.changed();
     return t;
+  }
+  // Tabs of another browser. Each one loads when the user opens it.
+  adopt(list: ForeignTab[]) {
+    const open = new Set(this.items.map((t) => t.url));
+    let count = 0;
+    for (const { url, title, pinned, group } of list) {
+      const address = web(url);
+      if (!address || open.has(address)) continue;
+      open.add(address);
+      count++;
+      const tab = this.add(address, "home", false);
+      tab.title = pageTitle(address, title);
+      tab.group = group.trim().slice(0, 24);
+      if (pinned) this.organize(tab, "pin", undefined);
+    }
+    return count;
   }
   select(t: Tab) {
     if (!t || !this.items.includes(t)) return;

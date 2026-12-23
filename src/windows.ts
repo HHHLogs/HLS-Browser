@@ -59,7 +59,10 @@ import { Tabs } from "./tabs";
 import { requestDefaultBrowser } from "./default-browser";
 import { appearance, change, Profile, systemLanguage } from "./settings";
 import { type Link, remember, pageTitle } from "./library";
+import { Migration } from "./migration";
+import { localDisk, OtherBrowsers } from "./other-browsers";
 import {
+  adoptBookmarks,
   unbookmarkedTabs,
   saveFolder,
   bookmarkStrip,
@@ -447,6 +450,18 @@ export class Browser {
     return this.pixel ? [this.standard, this.pixel] : [this.standard];
   }
   private tools = new ToolDesk(this, vault, vaultPath, secrets);
+  private migration = new Migration(
+    new OtherBrowsers(process.env.LOCALAPPDATA || "", localDisk),
+    {
+      openTabs: (tabs) => this.tabs.adopt(tabs),
+      addBookmarks: (links) => {
+        const count = adoptBookmarks(this.ctx.profile, links);
+        if (count) this.ctx.update("bookmarks");
+        return count;
+      },
+      report: (state) => this.send("moveState", state),
+    },
+  );
   private closeOnWake = false;
   private shellShot?: string;
   private shot?: Shot;
@@ -1721,6 +1736,12 @@ export class Browser {
         return;
       case "refreshLists":
         if (!ctx.incognito) await lists.check();
+        return;
+      case "moveFind":
+        if (!ctx.incognito) await this.migration.find();
+        return;
+      case "moveTake":
+        if (!ctx.incognito) await this.migration.take(a, b);
         return;
       case "openLogs": {
         const logs = path.join(app.getPath("userData"), "logs");

@@ -97,6 +97,12 @@ app
       question,
       /Сохранить пароль в HLS Vault\?.*127\.0\.0\.1.*ann/s,
     );
+    // The side panel does not cover the question.
+    assert(
+      await ui(
+        '(()=>{const r=document.querySelector("#offer span").getBoundingClientRect();return !!document.elementFromPoint(r.left+2,r.top+r.height/2)?.closest("#offer")})()',
+      ),
+    );
     // The page moves down and stays usable.
     assert.equal(win.contentView.children[0].getBounds().y, 132);
     await shot("offer");

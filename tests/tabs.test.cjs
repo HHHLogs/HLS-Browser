@@ -64,6 +64,38 @@ test("tabs of a closed window stay in the saved session", () => {
   assert.equal(tabs.items.length, 2);
   assert.equal(tabs.save().urls.length, 2);
 });
+test("tabs of another browser are added once and wait asleep", () => {
+  const { tabs } = setup();
+  const tab = (url, title = "", rest = {}) => ({
+    url,
+    title,
+    pinned: false,
+    group: "",
+    ...rest,
+  });
+  const list = [
+    tab("https://shop.example/", "Already open"),
+    tab("https://a.example/", "A", { group: " Работа ".padEnd(40, "x") }),
+    tab("https://b.example/", "", { pinned: true }),
+    tab("https://a.example/", "Again"),
+    tab("file:///C:/secret.txt"),
+  ];
+  assert.equal(tabs.adopt(list), 2);
+  assert.deepEqual(
+    tabs.items.map((t) => [t.url, t.title, t.pinned, t.group.length]),
+    [
+      ["https://b.example/", "b.example", true, 0],
+      ["https://shop.example/", "shop.example", false, 0],
+      ["https://login.example/", "login.example", false, 0],
+      ["https://a.example/", "A", false, 24],
+    ],
+  );
+  assert(
+    tabs.items.filter((t) => t.url.includes("a.example")).every((t) => !t.view),
+  );
+  assert.equal(tabs.active.url, "https://shop.example/");
+  assert.equal(tabs.adopt(list), 0);
+});
 test("a dead tab can be closed and does not break the rest", () => {
   const { tabs, page } = setup();
   tabs.close(page);

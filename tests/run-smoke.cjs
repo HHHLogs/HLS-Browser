@@ -49,3 +49,4 @@ run("tests/security-ui.cjs", ["guard", "guardRestart"]);
 run("tests/plain-ui.cjs", ["plain"]);
 run("tests/disguise-ui.cjs", ["disguise"]);
 run("tests/login-ui.cjs", ["login"]);
+run("tests/move-ui.cjs", ["move"]);

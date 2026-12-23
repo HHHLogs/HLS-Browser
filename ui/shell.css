@@ -620,13 +620,16 @@ dialog:not(#welcome)::backdrop {
 
 #offer {
   flex: 0 0 40px;
-  padding: 0 12px;
+  padding: 0 12px 0 calc(var(--rail) + 4px);
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 13px;
   border-bottom: var(--hairline);
   background: var(--panel);
+}
+:root[data-theme="pixel"] #offer {
+  padding-left: 12px;
 }
 #offer[hidden] {
   display: none;
