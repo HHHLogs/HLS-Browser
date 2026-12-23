@@ -586,7 +586,9 @@ app
     console.error(e);
     app.exit(1);
   });
+// Only against a hang: every step above has a limit of its own. On a busy
+// computer all of them together may need more than 35 seconds.
 setTimeout(() => {
   console.error("Smoke timed out");
   app.exit(1);
-}, 35000);
+}, 150000);
