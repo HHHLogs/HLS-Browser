@@ -84,5 +84,6 @@ module.exports = async function localAuthority(dir, hosts = ["bank.test"]) {
     expired,
     forged,
     openssl,
+    issue,
   };
 };
