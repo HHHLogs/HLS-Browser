@@ -21,7 +21,13 @@ export type Snapshot = Pick<
   Partial<Pick<Profile, "history" | "transfers">> & {
     icons?: { reset: boolean; set: Record<string, string>; remove: string[] };
   };
-export type StorageJob = { file: string; snapshot?: Snapshot };
+export type StorageJob = {
+  file: string;
+  snapshot?: Snapshot;
+  key?: Uint8Array;
+};
+// The layout of the profile: 1 is readable by anyone, 2 is encrypted.
+export const layout = (key?: Uint8Array) => (key ? 2 : 1);
 export type StorageReply = { error?: string; value?: unknown };
 
 // Threads start from real files, never from the archive of the program.
@@ -35,6 +41,7 @@ export function workerFolder() {
 // Serialized by Profile.pending. Open the database only during a transaction,
 // so an idle worker holds no file handles and cannot delay exit.
 export class Storage {
+  constructor(private key?: Uint8Array) {}
   private worker?: Worker;
   private previous?: Profile["icons"];
   private request<T>(job: StorageJob) {
@@ -70,7 +77,7 @@ export class Storage {
       w.once("error", failed);
       w.once("exit", exit);
       try {
-        w.postMessage(job);
+        w.postMessage({ ...job, key: this.key });
       } catch (e) {
         failed(e as Error);
       }
@@ -81,7 +88,7 @@ export class Storage {
     const result = await this.request<Awaited<ReturnType<typeof loadSnapshot>>>(
       { file },
     );
-    if (result.data?.storage === 1 && !result.recovered)
+    if (result.data?.storage === layout(this.key) && !result.recovered)
       this.previous = { ...(result.data.icons as Profile["icons"]) };
     return result;
   }

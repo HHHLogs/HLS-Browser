@@ -14,6 +14,8 @@ import { record } from "./profile-data";
 import { Rules } from "./filters";
 import { compileApart, download, ListFolder } from "./list-files";
 import { ListUpdates } from "./list-updates";
+import { ProfileKey } from "./profile-key";
+import { Tidy } from "./tidy";
 import { loadRules, protection } from "./shield";
 import { resolverOptions } from "./connect";
 import { DeepSleepController, type Phase } from "./sleep";
@@ -43,6 +45,7 @@ import {
   shell,
   ipcMain,
   powerMonitor,
+  safeStorage,
   Menu,
   type WebContents,
 } from "electron";
@@ -69,6 +72,7 @@ let addons: ExtensionManager;
 let night: NightModeController;
 let desk: SecurityDesk | undefined;
 let updater: Updates | undefined;
+let tidy: Tidy;
 let lists: ListUpdates;
 // Chromium's own switch for "no requests that nobody asked for".
 const refreshLists = (enabled: boolean) =>
@@ -107,6 +111,7 @@ const deep = new DeepSleepController(
 function startSweep() {
   clearInterval(sweepTimer);
   sweepTimer = setInterval(() => {
+    for (const scope of tidy.expire()) regular.update(scope);
     if (!deep.active)
       for (const b of windows) for (const tabs of b.spaces()) void tabs.sweep();
   }, 30000);
@@ -179,8 +184,13 @@ function networkSignal(reason: string) {
   else update();
 }
 export async function launch() {
+  const folder = app.getPath("userData");
   const profile = new Profile(
-    path.join(app.getPath("userData"), "profile.json"),
+    path.join(folder, "profile.json"),
+    await new ProfileKey(
+      path.join(folder, "profile.key"),
+      safeStorage,
+    ).obtain(),
   );
   profile.settings.language = systemLanguage(
     app.getPreferredSystemLanguages()[0] || app.getLocale(),
@@ -238,10 +248,17 @@ export async function launch() {
     for (const b of windows)
       if (!b.win.isDestroyed() && b.win.id === id) b.send("vaultLocked");
   });
-  startSweep();
   powerMonitor.on("lock-screen", () => vault.lock());
   powerMonitor.on("suspend", () => vault.lock());
   regular = new Context(profile);
+  tidy = new Tidy(profile, async () => {
+    await clearSitesData(regular.session);
+    await regular.session.clearCache();
+  });
+  // Again at the start: the last time the browser could have been killed.
+  await tidy.leave();
+  tidy.expire();
+  startSweep();
   regular.onTrust = (event) => {
     desk?.announce(regular, event);
     if (event.kind === "changed") profile.schedule();
@@ -308,9 +325,11 @@ export async function launch() {
       ctx.network.dispose();
     }
     exiting = true;
-    void Promise.allSettled([profile.flush(), secrets.clear()]).then(() =>
-      app.quit(),
-    );
+    const close = async () => {
+      await tidy.leave();
+      await profile.flush();
+    };
+    void Promise.allSettled([close(), secrets.clear()]).then(() => app.quit());
   });
   app.on("window-all-closed", () => app.quit());
   const saved = profile.settings.restore ? profile.windows : [];
@@ -2143,6 +2162,8 @@ export class Browser {
           refreshLists(b);
         }
         change(s, a, b);
+        if (a === "historyDays" && !ctx.incognito)
+          for (const scope of tidy.expire()) ctx.update(scope);
         if (a === "sleepExcept" || a === "smartSleep")
           for (const window of windows)
             for (const space of window.spaces())

@@ -3,6 +3,7 @@ import { parentPort } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
 import { loadSnapshot, saveSnapshot } from "./profile-data";
 import { restorable, sessionSnapshot } from "./privacy";
+import { isSealed, Sealed, type TextSeal } from "./sealed";
 import type { StorageJob, StorageReply, Snapshot } from "./storage";
 
 function database(file: string, task: (db: DatabaseSync) => void) {
@@ -32,13 +33,24 @@ async function setAside(file: string) {
       if (e.code !== "ENOENT") throw e;
     });
 }
-async function load(file: string) {
-  const result = await loadSnapshot(file);
+async function load(file: string, seal?: TextSeal) {
+  const result = await loadSnapshot(file, seal);
   const data = result.data;
-  if (!data) return result;
-  if (data.storage !== undefined && data.storage !== 1)
+  if (!data) {
+    // Nobody can read these records now, but their owner may return.
+    if (result.recovered) await setAside(file);
+    return result;
+  }
+  if (data.storage === undefined) return result;
+  if (data.storage !== 1 && data.storage !== 2)
     throw Error("Unsupported profile schema");
-  if (data.storage !== 1) return result;
+  // Each record tells itself whether it is encrypted: the change to the new
+  // layout could have been interrupted halfway.
+  const read = (value: string, label: string) => {
+    if (!isSealed(value)) return value;
+    if (!seal) throw new SyntaxError("The records are closed");
+    return seal.open(value, label);
+  };
   try {
     database(file, (db) => {
       const [check] = db.prepare("PRAGMA quick_check(1)").all();
@@ -50,9 +62,14 @@ async function load(file: string) {
       const icons: Record<string, string> = {};
       for (const { kind, id, value } of rows) {
         if (typeof value !== "string") continue;
-        if (kind === "icon" && typeof id === "string") icons[id] = value;
+        if (kind === "icon" && typeof id === "string") {
+          if (isSealed(value)) {
+            const [origin, image] = JSON.parse(read(value, "icon"));
+            icons[origin] = image;
+          } else icons[id] = value;
+        }
         if (kind === "history" || kind === "transfers")
-          data[kind] = JSON.parse(value);
+          data[kind] = JSON.parse(read(value, kind));
       }
       data.icons = icons;
     });
@@ -69,7 +86,7 @@ async function load(file: string) {
   return result;
 }
 
-function saveRecords(file: string, s: Snapshot) {
+function saveRecords(file: string, s: Snapshot, seal?: TextSeal) {
   const { icons, history, transfers } = s;
   if (!icons && !history && !transfers) return;
   database(file, (db) => {
@@ -77,53 +94,65 @@ function saveRecords(file: string, s: Snapshot) {
     const put = db.prepare(
       "INSERT INTO records(kind,id,value) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
     );
+    const list = (kind: string, value: unknown) => {
+      const text = JSON.stringify(value);
+      put.run(kind, "", seal ? seal.seal(text, kind) : text);
+    };
     if (history)
-      put.run(
+      list(
         "history",
-        "",
-        JSON.stringify(
-          history.filter((item) => restorable(item.url, true)).slice(0, 2000),
-        ),
+        history.filter((item) => restorable(item.url, true)).slice(0, 2000),
       );
-    if (transfers) put.run("transfers", "", JSON.stringify(transfers));
+    if (transfers) list("transfers", transfers);
     if (icons) {
       if (icons.reset) db.exec("DELETE FROM records WHERE kind='icon'");
       const remove = db.prepare(
         "DELETE FROM records WHERE kind='icon' AND id=?",
       );
-      for (const key of icons.remove) remove.run(key);
+      for (const key of icons.remove) remove.run(seal ? seal.mark(key) : key);
       for (const [key, value] of Object.entries(icons.set))
-        put.run("icon", key, value);
+        if (seal)
+          put.run(
+            "icon",
+            seal.mark(key),
+            seal.seal(JSON.stringify([key, value]), "icon"),
+          );
+        else put.run("icon", key, value);
     }
     db.exec("COMMIT");
   });
 }
 // Returns "damaged" after moving a broken database away. The caller then sends
 // a complete snapshot, which only the main process has.
-async function save(file: string, s: Snapshot) {
+async function save(file: string, s: Snapshot, seal?: TextSeal) {
   const { icons, history, transfers, windows, ...compact } = s;
   try {
-    saveRecords(file, s);
+    saveRecords(file, s, seal);
   } catch (e) {
     if (!damaged(e)) throw e;
     await setAside(file);
     if (!icons?.reset || !history || !transfers) return "damaged";
-    saveRecords(file, s);
+    saveRecords(file, s, seal);
   }
-  await saveSnapshot(file, {
-    ...compact,
-    storage: 1,
-    windows: s.settings.restore
-      ? sessionSnapshot(windows, s.settings.saveHistory)
-      : [],
-  });
+  await saveSnapshot(
+    file,
+    {
+      ...compact,
+      storage: seal ? 2 : 1,
+      windows: s.settings.restore
+        ? sessionSnapshot(windows, s.settings.saveHistory)
+        : [],
+    },
+    seal,
+  );
 }
 
 parentPort!.on("message", async (job: StorageJob) => {
   try {
+    const seal = job.key && new Sealed(job.key);
     const value = job.snapshot
-      ? await save(job.file, job.snapshot)
-      : await load(job.file);
+      ? await save(job.file, job.snapshot, seal)
+      : await load(job.file, seal);
     parentPort!.postMessage({ value } satisfies StorageReply);
   } catch (error) {
     parentPort!.postMessage({

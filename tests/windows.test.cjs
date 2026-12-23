@@ -80,6 +80,11 @@ require.cache[electron] = {
     net: { isOnline: () => true },
     Menu: { setApplicationMenu: nothing },
     session: { fromPartition: partition },
+    safeStorage: {
+      isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async (text) => Buffer.from(text),
+      decryptStringAsync: async (bytes) => ({ result: bytes.toString() }),
+    },
   },
 };
 const { Profile } = require("../dist/settings"),
@@ -93,7 +98,9 @@ Browser.prototype.render = function () {
 const assert = require("node:assert/strict");
 const test = require("node:test");
 test("privacy across Pixel and standard windows", async (t) => {
-  const p = new Profile(path.join(dir, "profile.json"));
+  const key = Buffer.alloc(32, 1);
+  await fs.writeFile(path.join(dir, "profile.key"), key.toString("base64"));
+  const p = new Profile(path.join(dir, "profile.json"), key);
   p.welcomeStep = null;
   await p.flush();
   await launch();

@@ -3,6 +3,7 @@ const { readFileSync, readdirSync } = require("node:fs");
 
 const path = require("node:path");
 const assert = require("node:assert/strict");
+const { ready, savedProfile } = require("./saved-profile.cjs");
 const { createServer } = require("node:http");
 const { setTimeout: wait } = require("node:timers/promises");
 const [root, phase] = process.argv.slice(2);
@@ -52,14 +53,10 @@ async function until(check, step) {
 }
 const run = (w) => (code) => w.webContents.executeJavaScript(code, true);
 async function test() {
+  await ready;
   const port =
     phase === "restart"
-      ? Number(
-          new URL(
-            JSON.parse(readFileSync(path.join(root, "profile.json"))).windows[0]
-              .urls[1],
-          ).port,
-        )
+      ? Number(new URL(savedProfile(root).windows[0].urls[1]).port)
       : 0;
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + server.address().port;
@@ -465,10 +462,7 @@ async function test() {
   );
   await until(() => {
     try {
-      return (
-        JSON.parse(readFileSync(path.join(root, "profile.json"))).settings
-          .home === false
-      );
+      return savedProfile(root).settings.home === false;
     } catch {
       return false;
     }

@@ -1,4 +1,4 @@
-import { Storage } from "./storage";
+import { layout, Storage } from "./storage";
 import { sessionSnapshot, restorable } from "./privacy";
 import { profilesFrom, type NetworkProfile } from "./network-profile";
 import { connectDefaults, providers, type Provider } from "./connect";
@@ -35,6 +35,10 @@ export const defaults = {
   updateLists: true,
   httpsFirst: true,
   disguise: true,
+  // Days. 0 keeps the history until the user clears it.
+  historyDays: 0,
+  exitHistory: false,
+  exitSites: false,
   suggest: true,
   bookmarkBar: false,
   engine: "Google" as keyof typeof engines,
@@ -72,6 +76,12 @@ export function change(settings: Settings, key: string, value: unknown) {
     [5, 10, 15, 30, 60].includes(value)
   )
     settings.sleepMinutes = value;
+  if (
+    key === "historyDays" &&
+    typeof value === "number" &&
+    [0, 1, 7, 30, 90].includes(value)
+  )
+    settings.historyDays = value;
   if (key === "translationTarget" && (value === "en" || value === "ru"))
     settings.translationTarget = value;
   if (key === "translateLanguages" && typeof value === "string")
@@ -155,6 +165,8 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "updateLists" ||
       key === "httpsFirst" ||
       key === "disguise" ||
+      key === "exitHistory" ||
+      key === "exitSites" ||
       key === "home" ||
       key === "suggest" ||
       key === "bookmarkBar" ||
@@ -204,11 +216,16 @@ export class Profile {
   // Sites the user asked to protect from a replaced certificate.
   guarded: Guarded = {};
   windows: SavedSpace[] = [];
-  private readonly storage = new Storage();
+  private readonly storage: Storage;
   private dirty = new Set<string>();
   private pending = Promise.resolve();
   private timer?: NodeJS.Timeout;
-  constructor(private file?: string) {}
+  constructor(
+    private file?: string,
+    private key?: Uint8Array,
+  ) {
+    this.storage = new Storage(key);
+  }
   recovered = false;
   async load() {
     if (!this.file) return;
@@ -259,7 +276,7 @@ export class Profile {
         this.siteZoom[origin] = percent;
     }
     this.transfers = clean.transfers(data.transfers);
-    if (data.storage !== 1 || recovered) await this.flush();
+    if (data.storage !== layout(this.key) || recovered) await this.flush();
   }
   schedule(scope?: string) {
     if (scope) this.dirty.add(scope);

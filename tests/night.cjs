@@ -1,5 +1,5 @@
 const { app, BrowserWindow } = require("electron");
-const { readFileSync } = require("node:fs");
+const { savedProfile } = require("./saved-profile.cjs");
 const path = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const { createServer } = require("node:http");
@@ -14,7 +14,7 @@ app.commandLine.appendSwitch(
     : "force-prefers-no-reduced-motion",
 );
 require("../dist/main");
-const profile = () => JSON.parse(readFileSync(path.join(root, "profile.json")));
+const profile = () => savedProfile(root);
 async function until(fn, label) {
   for (let i = 0; i < 140; i++) {
     if (await fn()) {

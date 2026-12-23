@@ -902,7 +902,7 @@ function settingRow(label, key, options) {
       "setting",
       key,
       options
-        ? key === "zoom"
+        ? ["zoom", "historyDays"].includes(key)
           ? Number(input.value)
           : input.value
         : input.checked,
@@ -1087,6 +1087,21 @@ function settings(grants, previous) {
             "updateLists",
           ),
           listsRow(),
+          explained(
+            setting(tr("Хранить историю"), "historyDays", [0, 90, 30, 7, 1]),
+            "История, закладки и открытые вкладки хранятся на диске в зашифрованном виде. Прочитать их может только ваша учётная запись Windows.",
+          ),
+          setting(
+            tr("Удалять историю и список загрузок при закрытии браузера"),
+            "exitHistory",
+          ),
+          explained(
+            setting(
+              tr("Удалять cookie и данные сайтов при закрытии браузера"),
+              "exitSites",
+            ),
+            "После каждого запуска на сайты придётся входить заново.",
+          ),
         ]
       : []),
     setting(tr("Предварительное подключение"), "turbo"),

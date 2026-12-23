@@ -2,6 +2,7 @@ const { app, BrowserWindow, webContents } = require("electron");
 const { setTimeout: pause } = require("node:timers/promises");
 const { createServer } = require("node:http");
 const assert = require("node:assert/strict");
+const { savedText } = require("./saved-profile.cjs");
 const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
@@ -52,10 +53,7 @@ async function run() {
   await check("shell loaded", '!!document.querySelector(".start")');
   if (phase === "pixelReduced") {
     await settled(false);
-    const profile = require("node:fs").readFileSync(
-      require("node:path").join(root, "profile.json"),
-      "utf8",
-    );
+    const profile = savedText(root);
     assert(
       !profile.includes("/pixel") &&
         !profile.includes("inPixel") &&

@@ -1,6 +1,7 @@
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { web } from "./navigation";
 import { exemptions, permissions } from "./permissions";
+import type { TextSeal } from "./sealed";
 import { pageTitle, type Link } from "./library";
 import type { SavedSpace } from "./tabs";
 import type { Guarded } from "./trust-guard";
@@ -143,19 +144,24 @@ export function transfers(input: unknown): Transfer[] {
     }));
 }
 
-async function parse(file: string) {
-  const object: unknown = JSON.parse(await readFile(file, "utf8"));
+async function parse(file: string, seal?: TextSeal) {
+  let object: unknown = JSON.parse(await readFile(file, "utf8"));
+  if (record(object) && typeof object.sealed === "string") {
+    // Closed for another user, or Windows cannot open its keys now.
+    if (!seal) throw new SyntaxError("The profile is closed");
+    object = JSON.parse(seal.open(object.sealed, "profile"));
+  }
   if (!record(object) || !record(object.settings))
     throw new SyntaxError("Invalid profile format");
   return { ...object, settings: object.settings } as Record<string, unknown> & {
     settings: Record<string, unknown>;
   };
 }
-export async function loadSnapshot(file: string) {
+export async function loadSnapshot(file: string, seal?: TextSeal) {
   let damaged = false;
   for (const name of [file, file + ".bak"]) {
     try {
-      return { data: await parse(name), recovered: name !== file };
+      return { data: await parse(name, seal), recovered: name !== file };
     } catch (error) {
       if (error instanceof SyntaxError) damaged = true;
       else if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -174,6 +180,7 @@ async function atomic(file: string, text: string) {
 export async function saveSnapshot(
   file: string,
   data: Record<string, unknown>,
+  seal?: TextSeal,
 ) {
   // Recovery never resurrects permissions, auto-loaded code or browsing records.
   const backup = {
@@ -186,6 +193,13 @@ export async function saveSnapshot(
     icons: {},
     addons: [],
   };
-  await atomic(file, JSON.stringify(data));
-  await atomic(file + ".bak", JSON.stringify(backup));
+  const text = (value: Record<string, unknown>) =>
+    seal
+      ? JSON.stringify({
+          storage: value.storage,
+          sealed: seal.seal(JSON.stringify(value), "profile"),
+        })
+      : JSON.stringify(value);
+  await atomic(file, text(data));
+  await atomic(file + ".bak", text(backup));
 }

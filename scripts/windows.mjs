@@ -16,6 +16,7 @@ const workerModules = [
   "permissions",
   "list-worker",
   "filters",
+  "sealed",
 ];
 const electronVersion = require("electron/package.json").version;
 const electronZipDir = process.env.HLS_ELECTRON_ZIPS;

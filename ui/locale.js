@@ -7,6 +7,11 @@ function optionLabel(key, value) {
   if (key === "language" || key === "translationTarget")
     return value === "ru" ? "Русский" : "English";
   if (key === "theme") return tr(value === "light" ? "Светлая" : "Тёмная");
+  if (key === "historyDays")
+    return tr(
+      { 0: "Без срока", 1: "1 день" }[value] ||
+        { 7: "7 дней", 30: "30 дней", 90: "90 дней" }[value],
+    );
   return tr(value) + (key === "zoom" ? "%" : "");
 }
 // Record the authored shell labels once. Never translate text supplied by sites.

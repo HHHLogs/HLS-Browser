@@ -2,6 +2,7 @@ const { app, session, BrowserWindow, powerMonitor } = require("electron");
 const { setTimeout: pause } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { savedText } = require("./saved-profile.cjs");
 const { join } = require("node:path");
 const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
@@ -63,7 +64,7 @@ async function run() {
       "https://dns.quad9.net/dns-query",
     ]);
     assert.equal(await ui('$("#setting-autoRecover").checked'), false);
-    const profile = fs.readFileSync(join(root, "profile.json"), "utf8");
+    const profile = savedText(root);
     assert(!/checkedAt|wsOpened|connectResults|do-not-record/.test(profile));
     await click("#setting-secureDns");
     await wait("disable strict DNS", "!state.connect.secureDns");

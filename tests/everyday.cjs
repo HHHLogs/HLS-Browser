@@ -3,6 +3,7 @@ const { setTimeout: pause } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
+const { ready, savedKey, savedProfile } = require("./saved-profile.cjs");
 const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
@@ -63,10 +64,8 @@ function key(w, keyCode, modifiers = []) {
     w.sendInputEvent({ keyCode, modifiers, type });
 }
 async function run() {
-  const persisted =
-    phase === "dailyRestart"
-      ? JSON.parse(fs.readFileSync(path.join(root, "profile.json"), "utf8"))
-      : null;
+  await ready;
+  const persisted = phase === "dailyRestart" ? savedProfile(root) : null;
   const port = persisted ? Number(new URL(persisted.bookmarks[0].url).port) : 0;
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + server.address().port;
@@ -115,6 +114,7 @@ async function run() {
     assert.equal(persisted.transfers, undefined);
     const loaded = new (require("../dist/settings").Profile)(
       path.join(root, "profile.json"),
+      savedKey(root),
     );
     await loaded.load();
     assert.equal(loaded.transfers.length, 0);

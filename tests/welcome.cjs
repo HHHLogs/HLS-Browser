@@ -1,5 +1,5 @@
 const { app, BrowserWindow, session } = require("electron");
-const { readFileSync } = require("node:fs");
+const { savedKey, savedProfile } = require("./saved-profile.cjs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const { setTimeout: wait } = require("node:timers/promises");
@@ -20,8 +20,7 @@ require("../dist/default-browser").requestDefaultBrowser = async () => {
   return requests === 1 ? "failed" : "settings";
 };
 require("../dist/main");
-const profile = () =>
-  JSON.parse(readFileSync(path.join(root, "profile.json"), "utf8"));
+const profile = () => savedProfile(root);
 async function until(check, description) {
   for (let i = 0; i < 180; i++) {
     if (await check()) {
@@ -239,6 +238,7 @@ async function test() {
     assert.equal(profile().history, undefined);
     const loaded = new (require("../dist/settings").Profile)(
       path.join(root, "profile.json"),
+      savedKey(root),
     );
     await loaded.load();
     assert.equal(loaded.history.length, 0);
