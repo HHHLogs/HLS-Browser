@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HLS Browser: скачать для Windows</title>
+    <meta
+      name="description"
+      content="Браузер для Windows, который не собирает о вас данные. Хранит пароли в зашифрованном сейфе и переводит страницы прямо на компьютере."
+    />
+    <meta name="theme-color" content="#040b15" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="HLS Browser" />
+    <meta
+      property="og:description"
+      content="Браузер для Windows, который не собирает о вас данные."
+    />
+    <meta property="og:url" content="https://{{domain}}/" />
+    <meta property="og:image" content="https://{{domain}}/img/share.jpg" />
+    <link rel="canonical" href="https://{{domain}}/" />
+    <link rel="icon" href="img/app.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="sky">
+      <header class="strip">
+        <a class="logo" href="/" aria-label="HLS Browser, на главную"
+          ><img src="img/app.png" width="28" height="28" alt=""
+        /></a>
+        <nav aria-label="Разделы страницы">
+          <a class="tab active" href="/" aria-current="page"
+            ><svg aria-hidden="true"><use href="img/icons.svg#globe" /></svg>HLS
+            Browser</a
+          >
+          <a class="tab" href="#features">Возможности</a>
+          <a class="tab" href="#look">Оформление</a>
+          <a class="tab" href="#install">Установка</a>
+        </nav>
+      </header>
+
+      <main class="home">
+        <img
+          class="wordmark"
+          src="img/wordmark.webp"
+          width="530"
+          height="198"
+          alt="HLS"
+        />
+        <h1>Браузер, который не собирает о вас данные</h1>
+        <p class="lead">
+          <!--since 0.1.7-->
+          Убирает рекламу и слежку, бережёт пароли и переводит страницы прямо на
+          вашем компьютере.
+          <!--/since-->
+          <!--until 0.1.7-->
+          Бережёт пароли, останавливает известные счётчики слежки и переводит
+          страницы прямо на вашем компьютере.
+          <!--/until-->
+        </p>
+        <a class="search" href="{{installer}}" download>
+          <svg aria-hidden="true"><use href="img/icons.svg#download" /></svg>
+          <span>Скачать установщик</span>
+          <small>{{size}} МБ</small>
+        </a>
+        <p class="meta">Версия {{version}} для Windows 10 и 11 (64 бита)</p>
+      </main>
+    </div>
+
+    <section id="features" class="wide">
+      <h2>Что умеет HLS</h2>
+
+      <div class="group">
+        <div class="intro">
+          <h3>Приватность</h3>
+          <p>
+            HLS не отправляет сведений о вас ни нам, ни кому-то ещё. Без вашего
+            участия он только проверяет, нет ли новой версии<!--since 0.1.7-->,
+            загружает списки защиты и включает шифрование DNS<!--/since-->.
+          </p>
+        </div>
+        <ul>
+          <li>
+            <svg aria-hidden="true"><use href="img/icons.svg#eye-off" /></svg>
+            <div>
+              <!--since 0.1.7-->
+              <b>Меньше рекламы и слежки</b>
+              <p>
+                Блокирует рекламу и счётчики посещений. Списки обновляются
+                каждый день.
+              </p>
+              <!--/since-->
+              <!--until 0.1.7-->
+              <b>Меньше слежки</b>
+              <p>
+                Блокирует известные счётчики посещений. Списки хранятся внутри
+                программы.
+              </p>
+              <!--/until-->
+            </div>
+          </li>
+          <li>
+            <svg aria-hidden="true">
+              <use href="img/icons.svg#shield-alert" />
+            </svg>
+            <div>
+              <b>Защита от мошенников</b>
+              <p>
+                Не открывает сайты из списков поддельных и вредоносных и
+                объясняет почему.
+              </p>
+            </div>
+          </li>
+          <!--since 0.1.7-->
+          <li>
+            <svg aria-hidden="true">
+              <use href="img/icons.svg#lock-keyhole" />
+            </svg>
+            <div>
+              <b>Шифрование</b>
+              <p>
+                Открывает сайты по защищённому соединению, а историю и закладки
+                хранит на диске зашифрованными.
+              </p>
+            </div>
+          </li>
+          <li>
+            <svg aria-hidden="true">
+              <use href="img/icons.svg#shield-check" />
+            </svg>
+            <div>
+              <b>Маскировка компьютера</b>
+              <p>
+                Сайтам труднее узнать вас по видеокарте, памяти и другим
+                приметам компьютера.
+              </p>
+            </div>
+          </li>
+          <!--/since-->
+        </ul>
+      </div>
+
+      <div class="group">
+        <div class="intro">
+          <h3>Удобство</h3>
+          <p>То, что в других браузерах ставят отдельно, здесь уже внутри.</p>
+        </div>
+        <ul>
+          <li>
+            <svg aria-hidden="true"><use href="img/icons.svg#key-round" /></svg>
+            <div>
+              <b>Сейф для паролей</b>
+              <p>
+                Придумает надёжный пароль, запомнит его и заполнит вход. Сейф
+                открывается только вашим мастер-паролем.
+              </p>
+            </div>
+          </li>
+          <li>
+            <svg aria-hidden="true"><use href="img/icons.svg#languages" /></svg>
+            <div>
+              <b>Перевод страниц</b>
+              <p>
+                С английского на русский и обратно. Текст не покидает ваш
+                компьютер.
+              </p>
+            </div>
+          </li>
+          <!--since 0.1.7-->
+          <li>
+            <svg aria-hidden="true"><use href="img/icons.svg#folder" /></svg>
+            <div>
+              <b>Лёгкий переезд</b>
+              <p>
+                Вкладки и закладки из Chrome, Edge и Яндекс Браузера переносятся
+                одним нажатием.
+              </p>
+            </div>
+          </li>
+          <!--/since-->
+          <li>
+            <svg aria-hidden="true"><use href="img/icons.svg#wifi" /></svg>
+            <div>
+              <b>Проверка связи</b>
+              <p>Подскажет, почему не открывается сайт или не идёт видео.</p>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <div class="group">
+        <div class="intro">
+          <h3>Скорость</h3>
+          <p>
+            Много открытых вкладок не должны мешать работать той, в которой вы
+            сейчас.
+          </p>
+        </div>
+        <ul>
+          <li>
+            <svg aria-hidden="true"><use href="img/icons.svg#moon" /></svg>
+            <div>
+              <b>Сон вкладок</b>
+              <p>
+                Забытые вкладки засыпают и не нагружают процессор. Вернётесь, и
+                страница будет на том же месте.
+              </p>
+            </div>
+          </li>
+          <li>
+            <svg aria-hidden="true">
+              <use href="img/icons.svg#bed-double" />
+            </svg>
+            <div>
+              <b>Сон всего браузера</b>
+              <p>Одна кнопка усыпляет все окна. Загрузки при этом идут.</p>
+            </div>
+          </li>
+          <li>
+            <svg aria-hidden="true"><use href="img/icons.svg#zap" /></svg>
+            <div>
+              <b>Режим Turbo</b>
+              <p>Отключает украшения и анимацию, если компьютеру тяжело.</p>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="look" class="wide">
+      <h2>Три настроения</h2>
+      <input type="radio" name="look" id="look-standard" checked />
+      <input type="radio" name="look" id="look-night" />
+      <input type="radio" name="look" id="look-pixel" />
+      <div class="switch">
+        <label for="look-standard">Стандартный</label>
+        <label for="look-night">Night Mode</label>
+        <label for="look-pixel">Pixel Mode</label>
+      </div>
+      <div class="stage">
+        <figure class="standard">
+          <img
+            src="img/look-standard.webp"
+            width="1920"
+            height="1200"
+            alt="Новая вкладка HLS: синее небо, горы и озеро, логотип и строка поиска"
+          />
+          <figcaption>
+            Неон, горы и озеро. Есть светлая тема, а обои, цвета и виджеты
+            настраиваются.
+          </figcaption>
+        </figure>
+        <figure class="night">
+          <img
+            src="img/look-night.webp"
+            width="1920"
+            height="1200"
+            loading="lazy"
+            alt="Та же вкладка в чёрно-сером оформлении"
+          />
+          <figcaption>
+            Чёрно-серое оформление для вечера. Включается кнопкой или само по
+            расписанию.
+          </figcaption>
+        </figure>
+        <figure class="pixel">
+          <img
+            src="img/look-pixel.webp"
+            width="1920"
+            height="1200"
+            loading="lazy"
+            alt="Та же вкладка в зелёной пиксельной графике, приватное окно"
+          />
+          <figcaption>
+            Приватное пространство. После выхода вкладки закрываются, а история
+            и cookies этого сеанса стираются.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="install" class="wide">
+      <h2>Как установить</h2>
+      <ol>
+        <li>
+          <b>Скачайте установщик</b>
+          <p>Это один файл, {{size}} МБ. Права администратора не нужны.</p>
+        </li>
+        <li>
+          <b>Запустите его</b>
+          <!--unsigned-->
+          <p>
+            У файла пока нет цифровой подписи, поэтому Windows может показать
+            синее окно с предупреждением. Нажмите «Подробнее», затем «Выполнить
+            в любом случае».
+          </p>
+          <!--/unsigned-->
+          <!--signed-->
+          <p>
+            Программа новая, поэтому Windows может показать синее окно с
+            предупреждением. Нажмите «Подробнее» и проверьте издателя:
+            <strong>{{publisher}}</strong>. Если имя совпало, нажмите «Выполнить
+            в любом случае».
+          </p>
+          <!--/signed-->
+        </li>
+        <li>
+          <b>Откройте HLS</b>
+          <p>
+            Мастер предложит выбрать язык, поиск и тему. О новых версиях браузер
+            сообщит сам.
+          </p>
+        </li>
+      </ol>
+      <div class="alpha">
+        <p>
+          <b>Это ранняя версия (Alpha).</b> В ней возможны ошибки, поэтому пока
+          не удаляйте свой прежний браузер. Защита снижает риски в интернете, но
+          полной безопасности не обещает.
+        </p>
+        <a class="search" href="{{installer}}" download>
+          <svg aria-hidden="true"><use href="img/icons.svg#download" /></svg>
+          <span>Скачать HLS</span>
+          <small>{{version}}</small>
+        </a>
+      </div>
+      <details>
+        <summary>Как убедиться, что файл настоящий</summary>
+        <p>
+          Откройте папку с файлом, щёлкните по пустому месту правой кнопкой с
+          зажатым Shift, выберите «Открыть окно PowerShell здесь» и вставьте
+          команду:
+        </p>
+        <code>Get-FileHash .\HLS-Browser-Setup-x64.exe</code>
+        <p>В строке Hash должно быть это значение (регистр букв не важен):</p>
+        <code>{{sha256}}</code>
+      </details>
+    </section>
+
+    <footer class="wide">
+      <span>HLS Browser {{version}}</span>
+      <a href="https://hhhlogs.github.io/HLS-Browser/changelog.html"
+        >История изменений</a
+      >
+      <a href="https://github.com/HHHLogs/HLS-Browser">Исходный код</a>
+      <a href="SHA256.txt">SHA-256</a>
+      <span>На этом сайте нет счётчиков и cookies</span>
+    </footer>
+  </body>
+</html>

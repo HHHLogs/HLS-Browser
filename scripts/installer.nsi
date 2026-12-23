@@ -1,4 +1,4 @@
-Unicode True
+﻿Unicode True
 !include MUI2.nsh
 !include FileFunc.nsh
 Name "HLS Browser"
@@ -34,7 +34,7 @@ FunctionEnd
 
 Section
   SetOutPath "$INSTDIR"
-  File /r "../release/HLS Browser-win32-x64/*"
+  File /r "..\release\HLS Browser-win32-x64\*"
   ; Advertise protocol support. The user chooses defaults in Windows Settings.
   WriteRegStr HKCU "Software\Classes\HLSBrowser.Url" "" "HLS Browser URL"
   WriteRegStr HKCU "Software\Classes\HLSBrowser.Url" "URL Protocol" ""
@@ -62,7 +62,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\HLSBrowser\Capabilities"
   DeleteRegKey HKCU "Software\Classes\HLSBrowser.Url"
   DeleteRegKey HKCU "${APPKEY}"
-  !include "../release/uninstall-files.nsh"
+  !include "..\release\uninstall-files.nsh"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 SectionEnd

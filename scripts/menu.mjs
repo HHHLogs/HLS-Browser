@@ -52,6 +52,15 @@ const build = () =>
     "run build",
     "Программа не собралась. Скопируйте текст выше и пришлите его разработчику.",
   );
+async function archive(script) {
+  console.log("\nСобираю архив. Это около минуты.\n");
+  const { build } = await import(script);
+  try {
+    return await build();
+  } catch (error) {
+    throw new Failure(error.message);
+  }
+}
 function open(file, args) {
   spawn(file, args, { cwd: root, detached: true, stdio: "ignore" }).unref();
 }
@@ -154,6 +163,14 @@ export const items = {
       return "Папка с журналом открыта. Адресов сайтов и паролей в журнале нет.";
     },
   },
+  8: {
+    title: "Собрать архив сайта загрузки для сервера",
+    run: () => archive("./server-package.mjs"),
+  },
+  9: {
+    title: "Собрать архив для подписи на другом компьютере",
+    run: () => archive("./sign-package.mjs"),
+  },
 };
 export async function menu(ask, print = console.log) {
   for (;;) {
@@ -165,7 +182,7 @@ export async function menu(ask, print = console.log) {
     if (answer === undefined || answer === "0") return;
     const item = Object.hasOwn(items, answer) ? items[answer] : undefined;
     if (!item) {
-      print("\nТакого пункта нет. Введите цифру от 0 до 7.");
+      print("\nТакого пункта нет. Введите цифру от 0 до 9.");
       continue;
     }
     try {

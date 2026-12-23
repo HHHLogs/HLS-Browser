@@ -26,7 +26,7 @@ test("the menu names every action in Russian and leaves on zero", async () => {
   assert.match(text, /0\. Выход/);
 });
 test("a wrong key, a failure and an ended input are survived", async () => {
-  assert.match(await play(["9", "0"]), /Такого пункта нет/);
+  assert.match(await play(["99", "0"]), /Такого пункта нет/);
   assert.match(await play(["toString", "0"]), /Такого пункта нет/);
   const ok = { 1: { title: "Да", run: async () => "Всё хорошо" } };
   const text = await play([" 1 ", "", "0"], ok);
