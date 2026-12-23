@@ -1,6 +1,6 @@
 {
   "name": "hls-browser",
-  "version": "0.1.6-alpha",
+  "version": "0.1.7-alpha",
   "private": true,
   "main": "dist/main.js",
   "scripts": {

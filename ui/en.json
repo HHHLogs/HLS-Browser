@@ -653,5 +653,9 @@
   "Разрешения сайта": "Site permissions",
   "Не удалось перевести текст": "Translation failed",
   "Разбудить": "Wake up",
-  "Браузер во сне": "Browser asleep"
+  "Браузер во сне": "Browser asleep",
+  "Усыплять все вкладки во всех окнах": "Put all tabs in all windows to sleep",
+  "Усыпить все вкладки, включая исключения Smart Sleep? Видео и музыка будут приостановлены. Звонки и фоновые операции могут прерваться. Загрузки файлов продолжатся.": "Freeze all tabs, including Smart Sleep exceptions? Music and video will pause. Calls and background tasks may be interrupted. File downloads will continue.",
+  "Не удалось усыпить все вкладки. Глубокий сон отменён.": "Could not freeze all tabs. Deep Sleep cancelled.",
+  "Глубокий сон": "Deep sleep"
 }

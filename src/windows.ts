@@ -438,7 +438,12 @@ export class Browser {
   instant() {
     return this.ctx.profile.settings.turboMode || this.win.isMinimized();
   }
-  async prepare() {
+  fullyFrozen() {
+    return this.spaces().every((space) =>
+      space.items.every((t) => !t.view || t.error || t.sleep?.frozen),
+    );
+  }
+  async prepare(all: boolean) {
     this.fullscreen.stop();
     this.makeRoom();
     [this.shot, this.shellShot] = await Promise.all([
@@ -447,7 +452,7 @@ export class Browser {
     ]);
     if (this.win.isDestroyed()) return;
     this.win.webContents.focus();
-    await Promise.all(this.spaces().map((tabs) => tabs.prepare()));
+    await Promise.all(this.spaces().map((tabs) => tabs.prepare(all)));
   }
   sleepPhase(phase: Phase) {
     this.send("deepPhase", { phase, shot: this.shot, shell: this.shellShot });
@@ -1166,12 +1171,23 @@ export class Browser {
           "notice",
           "Сначала закройте открытые диалоги во всех окнах",
         );
-      return deep.enter(() =>
-        this.ask(
-          "Вкладки с загрузками, медиапотоками, формами или другими активными задачами останутся работать. Усыпить остальные?",
-          "Продолжить",
-        ),
+      const full = s.deepSleepAll;
+      const result = await deep.enter(
+        () =>
+          this.ask(
+            full
+              ? "Усыпить все вкладки, включая исключения Smart Sleep? Видео и музыка будут приостановлены. Звонки и фоновые операции могут прерваться. Загрузки файлов продолжатся."
+              : "Вкладки с загрузками, медиапотоками, формами или другими активными задачами останутся работать. Усыпить остальные?",
+            "Продолжить",
+          ),
+        full,
       );
+      if (result === false)
+        this.send(
+          "notice",
+          "Не удалось усыпить все вкладки. Глубокий сон отменён.",
+        );
+      return;
     }
     if (action === "tabSleep" && tab) {
       if (tab.sleep?.frozen) await tab.sleep.wake();

@@ -1000,8 +1000,12 @@ function settings(grants, previous) {
       button(tr("Защита"), () => send("tool", "shield")),
     ),
     setting(tr("Язык перевода"), "translationTarget", ["ru", "en"]),
+  );
+  group(
+    "HLS Deep Sleep",
+    setting(tr("Усыплять все вкладки во всех окнах"), "deepSleepAll"),
     row(
-      el("span", "HLS Deep Sleep"),
+      el("span", tr("Глубокий сон")),
       button(tr("Усыпить браузер"), () => send("deepSleep")),
     ),
   );

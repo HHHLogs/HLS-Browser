@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/banner.svg" alt="HLS Browser" width="100%"></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.6--alpha-3989db" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.1.7--alpha-3989db" alt="Version">
   <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status">
   <img src="https://img.shields.io/badge/engine-Chromium-blue" alt="Engine">
   <a href="https://hhhlogs.github.io/HLS-Browser/"><img src="https://img.shields.io/badge/Website-HLS%20Browser-3989db?logo=github" alt="Official website"></a>
@@ -9,7 +9,7 @@
 
 # HLS Browser
 
-**0.1.6 Alpha** — настольный браузер на Electron и Chromium. Интерфейс доступен на русском и английском языках. Это тестовый выпуск для разработки и проверки на целевых ОС.
+**0.1.7 Alpha** — настольный браузер на Electron и Chromium. Интерфейс доступен на русском и английском языках. Это тестовый выпуск для разработки и проверки на целевых ОС.
 
 [Скачать установщик для Windows x64](https://hhhlogs.github.io/HLS-Browser/) · [История изменений](https://hhhlogs.github.io/HLS-Browser/changelog.html) · [Контрольная сумма SHA-256](https://hhhlogs.github.io/HLS-Browser/SHA256.txt)
 
