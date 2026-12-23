@@ -37,8 +37,8 @@ process.on("uncaughtException", (error) => {
 let copied = "";
 clipboard.writeText = async (text) => void (copied = text);
 require("../dist/main");
-async function until(condition, what) {
-  for (let n = 0; n < 200; n++) {
+async function until(condition, what, tries = 200) {
+  for (let n = 0; n < tries; n++) {
     if (await condition()) return;
     await wait(70);
   }
@@ -145,7 +145,21 @@ app
       await go(url);
       await until(() => visits > before, "protected visit");
       await ui('window.hls.send("authorities")');
-      await until(() => ui("securityReport?.checked"), "Windows certificates");
+      // Windows needs 3–11 seconds here on a busy computer. The browser gives
+      // it 20 and then says that it failed.
+      await until(
+        async () => {
+          if (
+            await ui(
+              'document.querySelector("output").textContent.includes("хранилище Windows")',
+            )
+          )
+            throw Error("The browser could not read the Windows store");
+          return ui("securityReport?.checked");
+        },
+        "Windows certificates",
+        330,
+      );
       await shot("security-windows");
       server.setSecureContext(forged);
       const served = visits;
