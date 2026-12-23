@@ -12,6 +12,7 @@ try {
       path.join(__dirname, "features.cjs"),
       root,
       "--disable-backgrounding-occluded-windows",
+      "--disable-background-networking",
     ],
     { timeout: 150000, stdio: "inherit" },
   );

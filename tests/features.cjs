@@ -63,7 +63,13 @@ const server = require("node:http").createServer((req, res) => {
     res.write(Buffer.alloc(65536, 65));
     return;
   }
+  if (req.url === "/promo-banner.js") return res.end("window.promo='loaded'");
   res.setHeader("Content-Type", "text/html;charset=utf-8");
+  if (req.url === "/advert")
+    return res.end(`<!doctype html><title>Advert</title>
+ <script>window.promo="blocked"</script><script src="/promo-banner.js"></script>
+ <p id="text">Text</p><p id="one" class="sponsor-block">ad</p>
+ <div class="own-ad"><b id="two">ad</b></div>`);
   res.end(`<!doctype html><html lang="en"><title>Library</title>
  <style>body{font:18px sans-serif;background:#eaf4ff;color:#122741;padding:10%}input,button{padding:10px}</style>
  <h1>Welcome to the library</h1><p id="text">This is a beautiful house.</p>
@@ -467,7 +473,8 @@ async function run() {
   assert.equal(await js("window.keep"), 91);
   console.log("PASS night, Pixel, private vault origin isolation");
   // Synthetic lists exist only under the temporary profile of this test.
-  const { loadShield } = require("../dist/shield");
+  const { loadRules, loadShield, protection } = require("../dist/shield");
+  const { compile, Rules } = require("../dist/filters");
   for (const [key, value] of Object.entries({
     phishing: "127.0.0.2",
     ransomware: "127.0.0.3",
@@ -501,8 +508,53 @@ async function run() {
     shell.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
     await wait("Escape closes tool", '!$("#feature")');
     console.log("PASS controlled tracker and phishing blocks in Chromium");
+    // Advertising: a request, a place on the page and a place added later.
+    protection.useRules(
+      "ads",
+      new Rules(
+        compile([
+          "/promo-banner.",
+          "##.sponsor-block",
+          "###late-ad",
+          "127.0.0.1##.own-ad > b",
+        ]),
+      ),
+    );
+    await send("go", base + "/advert");
+    const page = () => tabs.current;
+    await until("page with advertising", () =>
+      page()?.getURL().endsWith("/advert"),
+    );
+    const seen = (id) =>
+      page().executeJavaScript(
+        "document.getElementById(" +
+          JSON.stringify(id) +
+          ")?.checkVisibility() ?? null",
+      );
+    await until("the place is hidden", async () => !(await seen("one")));
+    await until("own advertising", async () => !(await seen("two")));
+    assert.equal(await seen("text"), true);
+    assert.equal(await page().executeJavaScript("window.promo"), "blocked");
+    assert(counts.ads > 0);
+    await page().executeJavaScript(
+      'document.body.insertAdjacentHTML("beforeend","<p id=late-ad>ad</p>")',
+    );
+    await until("a late place", async () => (await seen("late-ad")) === false);
+    // The owner allows advertising here: nothing is touched.
+    const origin = new URL(base).origin;
+    tabs.ctx.profile.grants[origin] = ["unshielded"];
+    await send("reload");
+    await until(
+      "advertising is allowed",
+      async () => (await seen("one")) === true,
+    );
+    assert.equal(await page().executeJavaScript("window.promo"), "loaded");
+    delete tabs.ctx.profile.grants[origin];
+    console.log("PASS advertising is stopped and its places are hidden");
   } finally {
+    protection.useRules("ads", new Rules(compile([])));
     await loadShield();
+    await loadRules();
   }
   await send("window");
   await until(

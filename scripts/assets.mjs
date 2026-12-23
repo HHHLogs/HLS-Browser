@@ -1,5 +1,6 @@
 import "./shield.mjs";
 import "./models.mjs";
+import "./vendor.mjs";
 import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
 
 import sharp from "sharp";

@@ -599,7 +599,7 @@ export class Tabs extends Workspace<Tab> {
     t.error = reason
       ? reason === "phishing"
         ? "HLS Shield · Адрес в списке фишинга"
-        : "HLS Shield · Источник программ-вымогателей"
+        : "HLS Shield · Источник вредоносных программ"
       : error;
     if (t === this.active) this.layout();
     this.changed();
@@ -645,6 +645,7 @@ export class Tabs extends Workspace<Tab> {
     });
     this.bind(w);
     this.ctx.network.metrics.bind(w);
+    this.ctx.places.bind(w);
     w.on("did-start-navigation", (e) => {
       if (e.isMainFrame) t.safeGet = undefined;
       if (e.isMainFrame && !e.isSameDocument) {

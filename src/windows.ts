@@ -11,6 +11,10 @@ import {
 } from "./network-panel";
 import { updateCommand } from "./update-commands";
 import { record } from "./profile-data";
+import { Rules } from "./filters";
+import { compileApart, download, ListFolder } from "./list-files";
+import { ListUpdates } from "./list-updates";
+import { loadRules, protection } from "./shield";
 import { resolverOptions } from "./connect";
 import { DeepSleepController, type Phase } from "./sleep";
 import { Vault } from "./vault";
@@ -65,6 +69,12 @@ let addons: ExtensionManager;
 let night: NightModeController;
 let desk: SecurityDesk | undefined;
 let updater: Updates | undefined;
+let lists: ListUpdates;
+// Chromium's own switch for "no requests that nobody asked for".
+const refreshLists = (enabled: boolean) =>
+  lists.schedule(
+    enabled && !app.commandLine.hasSwitch("disable-background-networking"),
+  );
 let softwareGraphics = false;
 const windows = new Set<Browser>();
 let regular: Context;
@@ -186,6 +196,23 @@ export async function launch() {
   // Must precede updates, extension startup and session restore. No fallback
   // to the default "automatic" policy if a strict configuration is rejected.
   app.configureHostResolver(resolverOptions(profile.settings));
+  lists = new ListUpdates(
+    new ListFolder(path.join(app.getPath("userData"), "lists")),
+    {
+      fetch: download,
+      compile: compileApart,
+      open: (bytes) => new Rules(bytes),
+    },
+    protection,
+    () => {
+      for (const b of windows) b.send("listStatus", lists.state);
+    },
+  );
+  // Before the first page. Other protections work without the lists.
+  await loadRules(await lists.restore()).catch((e) =>
+    console.error("Advertising rules are unavailable", e),
+  );
+  refreshLists(profile.settings.updateLists);
   updater = createUpdater((state) => {
     for (const b of windows)
       if (!b.ctx.incognito) b.send("updateStatus", state);
@@ -842,6 +869,7 @@ export class Browser {
       version: app.getVersion(),
       connect: this.connectionState(),
       update: incognito ? undefined : updater?.state,
+      lists: lists.state,
       chromium: process.versions.chrome,
       softwareGraphics,
     });
@@ -1639,6 +1667,9 @@ export class Browser {
       case "openBackground":
         if (typeof a === "string" && web(a)) x.add(a, "home", false);
         return;
+      case "refreshLists":
+        if (!ctx.incognito) await lists.check();
+        return;
       case "openLogs": {
         const logs = path.join(app.getPath("userData"), "logs");
         // A folder only: nothing from the page or profile can be launched.
@@ -2099,6 +2130,10 @@ export class Browser {
           )
             return;
           updater.schedule(b);
+        }
+        if (a === "updateLists") {
+          if (ctx.incognito || typeof b !== "boolean") return;
+          refreshLists(b);
         }
         change(s, a, b);
         if (a === "sleepExcept" || a === "smartSleep")

@@ -14,6 +14,8 @@ const workerModules = [
   "privacy",
   "navigation",
   "permissions",
+  "list-worker",
+  "filters",
 ];
 const electronVersion = require("electron/package.json").version;
 const electronZipDir = process.env.HLS_ELECTRON_ZIPS;
@@ -44,7 +46,7 @@ console.log(
     // Worker threads require a filesystem entry point and its local dependencies.
     asar: {
       unpack: "**/dist/{" + workerModules.join(",") + "}.js",
-      unpackDir: "dist/lingua",
+      unpackDir: "dist/{lingua,vendor}",
     },
     prune: false,
     ignore: /^\/(?!dist(?:\/|$)|ui(?:\/|$)|package\.json$)/,

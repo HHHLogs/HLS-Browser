@@ -32,6 +32,7 @@ export const defaults = {
   saveHistory: true,
   sleepTabs: false,
   checkUpdates: true,
+  updateLists: true,
   suggest: true,
   bookmarkBar: false,
   engine: "Google" as keyof typeof engines,
@@ -149,6 +150,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "saveHistory" ||
       key === "sleepTabs" ||
       key === "checkUpdates" ||
+      key === "updateLists" ||
       key === "home" ||
       key === "suggest" ||
       key === "bookmarkBar" ||

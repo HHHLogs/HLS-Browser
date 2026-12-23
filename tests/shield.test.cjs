@@ -5,14 +5,18 @@ const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const {
   Shield,
+  adRules,
+  loadRules,
   loadShield,
   listed,
+  protection,
   sameSite,
   withoutMarks,
   browserAgent,
   connection,
   dangerous,
 } = require("../dist/shield");
+const { compile, Rules } = require("../dist/filters");
 const { localHost, LocalGuard } = require("../dist/local-network");
 
 const page = "https://shop.example/catalog";
@@ -245,6 +249,43 @@ test("counters, advertising and dangerous sites are stopped, the site itself is 
     undefined,
   );
   assert.equal(reason("https://bank-login.test/"), "phishing");
+});
+
+test("fresh rules and lists work next to the shipped ones", async () => {
+  const s = new Shield();
+  const reason = (url, extra, p = prefs) => s.decide(ask(url, extra), p);
+  const dir = await mkdtemp(join(tmpdir(), "hls-rules-"));
+  const own = "https://shop.example/promo/1.js";
+  assert.equal(reason(own), undefined);
+  await writeFile(join(dir, "ads.bin"), compile(["||shop.example/promo/"]));
+  await writeFile(join(dir, "privacy.bin"), compile(["||spy.example^"]));
+  await loadRules(undefined, dir);
+  assert.equal(reason(own), "ads");
+  assert.equal(reason("https://a.spy.example/x"), "tracking");
+  assert.equal(adRules().blocks(ask(own)), true);
+  // Each switch controls its own list. A page itself always opens.
+  assert.equal(reason(own, {}, { ...prefs, adblock: false }), undefined);
+  assert.equal(
+    reason("https://spy.example/x", {}, { ...prefs, blockTrackers: false }),
+    undefined,
+  );
+  assert.equal(reason(own, { resourceType: "mainFrame" }), undefined);
+  // What came from the disk of the user is not replaced by the shipped rules.
+  protection.useRules("ads", new Rules(compile(["||new.example^"])));
+  await loadRules(new Set(["ads", "privacy"]), join(dir, "missing"));
+  assert.equal(reason(own), undefined);
+  assert.equal(reason("https://new.example/x"), "ads");
+  await assert.rejects(loadRules(undefined, join(dir, "missing")));
+  // Fresh lists of dangerous sites add to the shipped ones.
+  protection.useHosts("phishing", "fresh-scam.example\nother.example");
+  protection.useHosts("malware", "virus.example");
+  assert.equal(reason("https://www.fresh-scam.example/"), "phishing");
+  assert.equal(reason("https://evil.example/"), "phishing");
+  assert.equal(reason("https://virus.example/a"), "ransomware");
+  assert.equal(s.download(["https://dl.virus.example/a.exe"]), true);
+  protection.useRules("ads", new Rules(compile([])));
+  protection.useRules("privacy", new Rules(compile([])));
+  await rm(dir, { recursive: true });
 });
 
 test("the warning page names dangerous sites and only them", () => {

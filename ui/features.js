@@ -424,13 +424,15 @@ function featurePanel(info) {
       ads: "Реклама",
       tracking: "Трекеры",
       phishing: "Фишинг",
-      ransomware: "Вымогатели",
+      ransomware: "Вредоносные программы",
       downloads: "Опасные загрузки",
     }))
       stats.append(setting(label, el("strong", info.counts[key])));
     body.append(
       stats,
-      note("The Block List Project · списки обновляются вместе с HLS Browser"),
+      note(
+        "EasyList, RU AdList, EasyPrivacy, The Block List Project, malware-filter",
+      ),
     );
     if (site)
       body.append(

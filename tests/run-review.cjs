@@ -20,6 +20,7 @@ for (const dpi of ["1", "1.25", "1.5", "1.75", "2"]) {
         root,
         dpi,
         "--disable-backgrounding-occluded-windows",
+        "--disable-background-networking",
       ],
       { timeout: 125000, stdio: "inherit" },
     );

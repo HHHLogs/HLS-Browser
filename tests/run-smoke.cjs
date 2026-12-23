@@ -5,13 +5,15 @@ const path = require("node:path");
 // Chromium stops a window that another window covers completely. The checks
 // must not depend on what the person opens meanwhile.
 const covered = "--disable-backgrounding-occluded-windows";
+// The checks never ask the internet for fresh protection lists.
+const quiet = "--disable-background-networking";
 function run(script, phases) {
   const root = mkdtempSync(path.join(tmpdir(), "hls-test-"));
   try {
     for (const phase of phases) {
       const child = spawnSync(
         require("electron"),
-        [script, root, phase, covered],
+        [script, root, phase, covered, quiet],
         {
           stdio: "inherit",
           timeout: 50000,

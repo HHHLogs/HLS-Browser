@@ -48,6 +48,7 @@ Object.assign(app, {
   configureHostResolver: nothing,
   getGPUFeatureStatus: () => ({}),
   getVersion: () => "test",
+  commandLine: { hasSwitch: () => true },
 });
 function partition() {
   return Object.assign(new EventEmitter(), {

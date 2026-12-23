@@ -905,6 +905,32 @@ function settingRow(label, key, options) {
     );
   return row(el("span", label), input);
 }
+function listsRow() {
+  const { phase, time } = state.lists;
+  const text = {
+    checking: tr("Списки обновляются…"),
+    failed: tr("Не удалось обновить списки. Работают прежние."),
+    idle: time
+      ? tr("Списки обновлены") +
+        " " +
+        new Date(time).toLocaleString(state.settings.language)
+      : tr("Списки из этой версии браузера"),
+  }[phase];
+  const refresh = button(tr("Обновить сейчас"), () => send("refreshLists"));
+  refresh.disabled = phase === "checking";
+  const info = el("span", text);
+  info.append(
+    el(
+      "small",
+      tr(
+        "Списки загружаются у их авторов: easylist.to, easylist-downloads.adblockplus.org, malware-filter.gitlab.io. Адреса ваших сайтов туда не отправляются.",
+      ),
+    ),
+  );
+  const line = row(info, refresh);
+  line.id = "lists-row";
+  return line;
+}
 function settings(grants, previous) {
   const section = el("section", null, "settings-page");
   section.append(el("h1", tr("Настройки")));
@@ -1041,6 +1067,15 @@ function settings(grants, previous) {
         ),
       ),
     ),
+    ...(!state.incognito
+      ? [
+          setting(
+            tr("Обновлять списки рекламы и опасных сайтов раз в день"),
+            "updateLists",
+          ),
+          listsRow(),
+        ]
+      : []),
     setting(tr("Предварительное подключение"), "turbo"),
     row(
       el("span", tr("Данные браузера")),
@@ -1169,6 +1204,10 @@ listen((topic, data) => {
       (b) => (b.dataset.action || b.id) === data,
     );
     target?.click();
+  }
+  if (topic === "listStatus" && state) {
+    state.lists = data;
+    $("#lists-row")?.replaceWith(listsRow());
   }
   if (topic === "updateStatus" && state?.update) {
     state.update = data;

@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { Downloads } from "./downloads";
 import { Profile } from "./settings";
 import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
-import { Shield } from "./shield";
+import { AdPlaces } from "./ad-places";
+import { adRules, Shield } from "./shield";
 import { TrustGuard, type TrustEvent } from "./trust-guard";
 import { installShield, type Raw, type Stopped } from "./session-shield";
 import type { GestureLog } from "./user-gesture";
@@ -30,6 +31,7 @@ export class Context {
   >();
   gestures = new WeakMap<Electron.WebContents, GestureLog>();
   readonly shield = new Shield();
+  readonly places: AdPlaces;
   readonly trust: TrustGuard;
   // Protected sites that answered with a foreign certificate.
   readonly refused = new Set<string>();
@@ -85,6 +87,12 @@ export class Context {
     });
     s.setCertificateVerifyProc((request, answer) =>
       answer(this.trust.check(request)),
+    );
+    this.places = new AdPlaces(
+      adRules,
+      (url) =>
+        profile.settings.adblock &&
+        !profile.grants[new URL(url).origin]?.includes("unshielded"),
     );
     this.unshield = installShield(
       s,

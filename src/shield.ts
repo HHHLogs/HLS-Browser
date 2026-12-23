@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
 import { domainToUnicode } from "node:url";
+import { Rules, type RuleSet } from "./filters";
+import type { HostTarget, RuleTarget } from "./list-sources";
+import type { ListUser } from "./list-updates";
 import type { RequestDetails } from "./local-network";
 import type { Settings } from "./settings";
 
@@ -37,6 +40,26 @@ export async function loadShield(directory = path.join(__dirname, "shield")) {
       await readFile(path.join(directory, kind + ".txt"), "utf8"),
     );
 }
+// Fresh lists of dangerous sites are added to the shipped ones. Fresh rules
+// about advertising replace the shipped rules.
+const added = new Map<HostTarget, string>();
+const rules = new Map<RuleTarget, RuleSet>();
+export const protection: ListUser = {
+  useRules: (target, set) => void rules.set(target, set),
+  useHosts: (target, hosts) => void added.set(target, hosts),
+};
+export const adRules = () => rules.get("ads");
+export async function loadRules(
+  ready = new Set<string>(),
+  directory = path.join(__dirname, "shield"),
+) {
+  for (const target of ["ads", "privacy"] as const)
+    if (!ready.has(target))
+      rules.set(
+        target,
+        new Rules(await readFile(path.join(directory, target + ".bin"))),
+      );
+}
 // Sorted ASCII hosts. Keep one compact string per table, shared by all windows.
 function contains(list: string, host: string) {
   let low = 0,
@@ -59,14 +82,20 @@ function family(hostname: string) {
   if (labels.length === 1) return labels;
   return labels.slice(0, -1).map((_, i) => labels.slice(i).join("."));
 }
+const mentions = (list: string | undefined, hostname: string) =>
+  !!list && family(hostname).some((host) => contains(list, host));
 export function listed(kind: Kind, hostname: string) {
-  const list = tables.get(kind);
-  return !!list && family(hostname).some((host) => contains(list, host));
+  return mentions(tables.get(kind), hostname);
 }
 
 export function threat(hostname: string) {
-  if (listed("phishing", hostname)) return "phishing";
-  if (listed("ransomware", hostname)) return "ransomware";
+  if (listed("phishing", hostname) || mentions(added.get("phishing"), hostname))
+    return "phishing";
+  if (
+    listed("ransomware", hostname) ||
+    mentions(added.get("malware"), hostname)
+  )
+    return "ransomware";
 }
 export function dangerous(url: string) {
   return !!threat(URL.parse(url)?.hostname ?? "");
@@ -150,16 +179,18 @@ export class Shield {
     const target = URL.parse(url);
     if (target) this.allowed.add(target.hostname);
   }
-  private classify(
-    { url, resourceType, top }: RequestDetails,
-    prefs: Prefs,
-  ): Reason | undefined {
+  private classify(details: RequestDetails, prefs: Prefs): Reason | undefined {
+    const { url, resourceType, top } = details;
     const target = URL.parse(url);
     if (!target || this.allowed.has(target.hostname)) return;
     const host = target.hostname;
     const danger = threat(host);
     if (danger) return danger;
     if (resourceType === "mainFrame") return;
+    // These know the advertising of the site itself, too.
+    if (prefs.blockTrackers && rules.get("privacy")?.blocks(details))
+      return "tracking";
+    if (prefs.adblock && rules.get("ads")?.blocks(details)) return "ads";
     const page = URL.parse(top)?.hostname;
     if (page === host) return;
     const parents = family(host);

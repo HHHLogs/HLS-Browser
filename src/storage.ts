@@ -24,6 +24,14 @@ export type Snapshot = Pick<
 export type StorageJob = { file: string; snapshot?: Snapshot };
 export type StorageReply = { error?: string; value?: unknown };
 
+// Threads start from real files, never from the archive of the program.
+export function workerFolder() {
+  return path.basename(path.dirname(__dirname)) === "app.asar" &&
+    "electron" in process.versions
+    ? path.resolve(__dirname, "../../app.asar.unpacked/dist")
+    : __dirname;
+}
+
 // Serialized by Profile.pending. Open the database only during a transaction,
 // so an idle worker holds no file handles and cannot delay exit.
 export class Storage {
@@ -31,13 +39,8 @@ export class Storage {
   private previous?: Profile["icons"];
   private request<T>(job: StorageJob) {
     return new Promise<T>((resolve, reject) => {
-      const dir =
-        path.basename(path.dirname(__dirname)) === "app.asar" &&
-        "electron" in process.versions
-          ? path.resolve(__dirname, "../../app.asar.unpacked/dist")
-          : __dirname;
       const w = (this.worker ??= new Worker(
-        path.join(dir, "storage-worker.js"),
+        path.join(workerFolder(), "storage-worker.js"),
       ));
       w.ref();
       const finish = () => {
