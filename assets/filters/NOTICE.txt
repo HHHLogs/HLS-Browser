@@ -1,0 +1,9 @@
+Advertising and tracking rules used by HLS Browser.
+
+EasyList, EasyPrivacy · The EasyList authors · https://easylist.to/
+  Used under Creative Commons Attribution-ShareAlike 3.0, https://easylist.to/pages/licence.html
+RU AdList · its authors · https://forums.lanik.us/viewforum.php?f=102
+  Used under Creative Commons Attribution 3.0, http://creativecommons.org/licenses/by/3.0/
+
+HLS Browser compiles the lists into its own format and leaves out rules that run code, change
+answers or load anything. The lists themselves are not edited.

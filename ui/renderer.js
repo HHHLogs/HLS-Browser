@@ -295,6 +295,10 @@ function tabs(s, changed) {
     tab.setAttribute("aria-selected", String(t.id === s.active));
     tab.title = t.group ? t.group + " · " + t.title : t.title;
     if (changed && t.id === s.active) tab.classList.add("selected-now");
+    if (t.sleeping) {
+      tab.classList.add("sleeping");
+      tab.title += " · " + tr("Вкладка выгружена");
+    }
     tab.draggable = true;
     tab.ondragstart = (e) => {
       drag = t.id;
@@ -467,6 +471,7 @@ function render(s) {
         old.title !== tab.title ||
         old.url !== tab.url ||
         old.loading !== tab.loading ||
+        old.sleeping !== tab.sleeping ||
         old.page !== tab.page
       );
     });
@@ -564,16 +569,28 @@ function render(s) {
   $("#reload").title = t.loading ? tr("Остановить") : tr("Обновить");
   $("#scheme").hidden = !t.url;
   $("#scheme").disabled = !!(t.error || t.loading);
-  $("#scheme").textContent = t.url
-    ? t.url.startsWith("https:")
-      ? "HTTPS"
-      : tr("Не защищено")
-    : "";
-  $("#scheme").classList.toggle("warn", t.url.startsWith("http:"));
+  $("#scheme").textContent = t.connection;
+  $("#scheme").classList.toggle("warn", !!t.error || t.url.startsWith("http:"));
+  $("#scheme").classList.toggle("failed", !!t.error);
   $("#zoom").hidden = !t.url || s.zoom === s.settings.zoom;
   $("#zoom").textContent = s.zoom + "%";
 
   $("#bookmark").textContent = s.marked ? "★" : "☆";
+  $("#offer").hidden = !s.offer;
+  if (s.offer) {
+    $("#offer span").textContent =
+      tr("Сохранить пароль в HLS Vault?") +
+      " " +
+      new URL(s.offer.origin).host +
+      " · " +
+      s.offer.login;
+    for (const [action, label] of Object.entries({
+      offerSave: "Сохранить",
+      offerLater: "Не сейчас",
+      offerNever: "Не для этого сайта",
+    }))
+      $("#offer [data-action=" + action + "]").textContent = tr(label);
+  }
   $("#find").hidden = !s.finding;
   if (!s.finding) {
     needle.value = "";
@@ -598,11 +615,43 @@ function render(s) {
           "h1",
           tr(blocked ? "Сайт заблокирован" : "Не удалось открыть страницу"),
         ),
-        el("p", t.error),
+        ...(t.explain ? [el("p", t.explain)] : []),
+        el("p", t.error, t.explain ? "muted" : undefined),
         blocked
           ? button(tr("На главную"), () => send("home"), "primary")
           : button(tr("Повторить"), () => send("reload"), "primary"),
+        ...(/ERR_CERT_/.test(t.error)
+          ? [
+              button(tr("Открыть центр безопасности"), () =>
+                send("authorities"),
+              ),
+            ]
+          : []),
       );
+      if (/ERR_(NAME_NOT_RESOLVED|DNS_)/.test(t.error) && s.connect.secureDns)
+        section.append(
+          el(
+            "p",
+            tr(
+              "Имена сайтов HLS узнаёт через зашифрованный DNS. Страница входа Wi‑Fi или сайт внутри офиса могут быть известны только обычному. Тогда имена сайтов увидит ваш провайдер — до перезапуска браузера.",
+            ),
+          ),
+          button(tr("Попробовать обычный DNS"), () => send("systemDns")),
+        );
+      if (t.plain)
+        section.append(
+          button(tr("Открыть без шифрования"), () => send("openPlain", t.url)),
+        );
+      if (t.danger)
+        section.append(
+          el(
+            "p",
+            tr(
+              "Такие сайты крадут пароли и деньги или заражают компьютер. Если вы уверены, что это ошибка списка, сайт можно открыть до закрытия браузера.",
+            ),
+          ),
+          button(tr("Открыть всё равно"), () => send("openDangerous", t.url)),
+        );
       main.append(section);
     } else if (!t.url && !pixelSwitch.pending) send("ready");
   }
@@ -840,7 +889,13 @@ function extensionRows() {
     const title = el("div", e.name + " · " + e.version);
     const status = el(
       "small",
-      tr(e.failed ? "Ошибка загрузки" : e.enabled ? "Включено" : "Отключено"),
+      tr(
+        e.failed
+          ? "Расширение не загружено. Проверьте файлы или переустановите из доверенного источника."
+          : e.enabled
+            ? "Включено"
+            : "Отключено",
+      ),
     );
     title.append(el("br"), status);
     const r = row(title);
@@ -872,12 +927,87 @@ function settingRow(label, key, options) {
       "setting",
       key,
       options
-        ? key === "zoom"
+        ? ["zoom", "historyDays"].includes(key)
           ? Number(input.value)
           : input.value
         : input.checked,
     );
   return row(el("span", label), input);
+}
+function explained(line, text) {
+  line.querySelector("span").append(el("small", tr(text)));
+  return line;
+}
+function listsRow() {
+  const { phase, time } = state.lists;
+  const text = {
+    checking: tr("Списки обновляются…"),
+    failed: tr("Не удалось обновить списки. Работают прежние."),
+    idle: time
+      ? tr("Списки обновлены") +
+        " " +
+        new Date(time).toLocaleString(state.settings.language)
+      : tr("Списки из этой версии браузера"),
+  }[phase];
+  const refresh = button(tr("Обновить сейчас"), () => send("refreshLists"));
+  refresh.disabled = phase === "checking";
+  const info = el("span", text);
+  info.append(
+    el(
+      "small",
+      tr(
+        "Списки загружаются у их авторов: easylist.to, easylist-downloads.adblockplus.org, malware-filter.gitlab.io. Адреса ваших сайтов туда не отправляются.",
+      ),
+    ),
+  );
+  const line = row(info, refresh);
+  line.id = "lists-row";
+  return line;
+}
+function withHint(title, hint) {
+  const info = el("span", tr(title));
+  info.append(el("small", tr(hint)));
+  return info;
+}
+let moved = {};
+// Tabs, bookmarks and passwords of another browser.
+function moveRows() {
+  const card = el("div");
+  card.id = "move-rows";
+  const line = (title, hint, ...buttons) => {
+    const info = el("span", title);
+    if (hint) info.append(el("small", hint));
+    card.append(row(info, ...buttons));
+  };
+  line(
+    tr("Вкладки и закладки"),
+    tr(
+      "Яндекс Браузер, Chrome и Edge. HLS прочитает их на этом компьютере и никуда не отправит. Перед переносом закройте тот браузер.",
+    ),
+    button(tr("Найти браузеры"), () => send("moveFind")),
+  );
+  for (const { id, browser, profile } of moved.found ?? [])
+    line(
+      tr(browser) + " · " + profile,
+      "",
+      button(tr("Вкладки"), () => send("moveTake", "tabs", id)),
+      button(tr("Закладки"), () => send("moveTake", "bookmarks", id)),
+    );
+  if (moved.message) {
+    const note = row(
+      el("strong", tr(moved.message) + (moved.count ? " " + moved.count : "")),
+    );
+    note.role = "status";
+    card.append(note);
+  }
+  line(
+    tr("Пароли"),
+    tr(
+      "В Яндекс Браузере откройте Настройки → Пароли и данные, в меню выберите «Экспортировать пароли» и сохраните текстовый файл. Затем откройте HLS Vault и нажмите «Импорт паролей из файла».",
+    ),
+    button(tr("Открыть HLS Vault"), () => send("tool", "vault")),
+  );
+  return card;
 }
 function settings(grants, previous) {
   const section = el("section", null, "settings-page");
@@ -929,6 +1059,25 @@ function settings(grants, previous) {
         ]
       : []),
   );
+  if (!state.incognito) group(tr("Перенос из другого браузера"), moveRows());
+  if (!state.incognito)
+    group(
+      tr("Копия профиля"),
+      row(
+        withHint(
+          "Сохранить всё в один файл",
+          "Закладки, вкладки, история, настройки и хранилище паролей. Файл закрыт вашим паролем и откроется на любом компьютере.",
+        ),
+        button(tr("Сохранить"), () => send("copySave")),
+      ),
+      row(
+        withHint(
+          "Восстановить из копии",
+          "Если Windows переустановлена или сброшен её пароль, данные браузера вернёт только такая копия.",
+        ),
+        button(tr("Восстановить"), () => send("copyRestore")),
+      ),
+    );
   group(
     tr("Поисковая система"),
     setting(tr("Поиск по умолчанию"), "engine", state.engines),
@@ -937,7 +1086,28 @@ function settings(grants, previous) {
   group(
     tr("При запуске"),
     setting(tr("Восстанавливать окна и вкладки"), "restore"),
+    row(
+      el(
+        "small",
+        tr(
+          "Адреса открытых вкладок сохраняются отдельно. При отключённой истории адреса с параметрами или фрагментом не восстанавливаются.",
+        ),
+      ),
+    ),
   );
+  if (!state.incognito)
+    group(
+      tr("Память"),
+      setting(tr("Выгружать неактивные вкладки через 30 минут"), "sleepTabs"),
+      row(
+        el(
+          "small",
+          tr(
+            "При возврате страница загрузится заново. Состояние сайта может быть потеряно.",
+          ),
+        ),
+      ),
+    );
   group(
     tr("Инструменты HLS"),
     row(
@@ -963,19 +1133,80 @@ function settings(grants, previous) {
     ),
   );
   group("HLS Connect", ...connectRows(setting));
+  group(
+    tr("Сертификаты и безопасность"),
+    row(
+      el("span", tr("Соединение, защита сайта и сертификаты Windows")),
+      button(tr("Открыть центр безопасности"), () => send("authorities")),
+    ),
+    row(
+      el("span", tr("Журнал ошибок. Адресов сайтов и паролей в нём нет.")),
+      button(tr("Открыть папку"), () => send("openLogs")),
+    ),
+    row(
+      button(tr("Инструкция на Госуслугах"), () =>
+        send("openLink", "https://www.gosuslugi.ru/crt"),
+      ),
+    ),
+  );
   const privacy = [
     ...(!state.incognito
       ? [setting(tr("Сохранять историю"), "saveHistory")]
       : []),
+    setting(tr("Открывать сайты только с шифрованием (HTTPS)"), "httpsFirst"),
+    explained(
+      setting(tr("Скрывать приметы компьютера от сайтов"), "disguise"),
+      "Сайты видят обычный компьютер вместо вашей видеокарты, экрана, процессора и памяти. Если банк или программа на сайте просит лишние подтверждения, отключите это для одного сайта в меню слева от адреса.",
+    ),
     setting(tr("Блокировать рекламу"), "adblock"),
+    setting(tr("Блокировать счётчики и слежку"), "blockTrackers"),
+    setting(tr("Не передавать cookie посторонним сайтам"), "blockCookies"),
+    row(
+      el(
+        "small",
+        tr(
+          "Мошеннические сайты и доступ сайтов к программам на этом компьютере закрыты всегда. Если сайт работает неправильно, ослабьте защиту для него в меню сайта.",
+        ),
+      ),
+    ),
+    ...(!state.incognito
+      ? [
+          setting(
+            tr("Обновлять списки рекламы и опасных сайтов раз в день"),
+            "updateLists",
+          ),
+          listsRow(),
+          explained(
+            setting(tr("Хранить историю"), "historyDays", [0, 90, 30, 7, 1]),
+            "История, закладки и открытые вкладки хранятся на диске в зашифрованном виде. Прочитать их может только ваша учётная запись Windows.",
+          ),
+          setting(
+            tr("Предлагать сохранять пароли в HLS Vault"),
+            "savePasswords",
+          ),
+          setting(
+            tr("Удалять историю и список загрузок при закрытии браузера"),
+            "exitHistory",
+          ),
+          explained(
+            setting(
+              tr("Удалять cookie и данные сайтов при закрытии браузера"),
+              "exitSites",
+            ),
+            "После каждого запуска на сайты придётся входить заново.",
+          ),
+        ]
+      : []),
     setting(tr("Предварительное подключение"), "turbo"),
     row(
       el("span", tr("Данные браузера")),
       ...["history", "cookies", "cache"].map((key, i) =>
         button(
-          [tr("Очистить историю"), tr("Удалить cookies"), tr("Очистить кеш")][
-            i
-          ],
+          [
+            tr("Очистить историю"),
+            tr("Удалить cookies и данные сайтов"),
+            tr("Очистить кеш"),
+          ][i],
           () => send("clear", key),
         ),
       ),
@@ -1003,6 +1234,9 @@ function settings(grants, previous) {
                     notifications: "Уведомления",
                     media: "Камера и микрофон",
                     geolocation: "Геолокация",
+                    localPrograms: "Доступ к программам на этом компьютере",
+                    unshielded: "Разрешить рекламу и счётчики",
+                    undisguised: "Показывать настоящие приметы компьютера",
                   }[k] || k,
                 ),
               )
@@ -1093,6 +1327,14 @@ listen((topic, data) => {
     );
     target?.click();
   }
+  if (topic === "listStatus" && state) {
+    state.lists = data;
+    $("#lists-row")?.replaceWith(listsRow());
+  }
+  if (topic === "moveState" && state) {
+    moved = { ...data, found: data.found ?? moved.found };
+    $("#move-rows")?.replaceWith(moveRows());
+  }
   if (topic === "updateStatus" && state?.update) {
     state.update = data;
     updateIndicator();
@@ -1171,7 +1413,13 @@ listen((topic, data) => {
   }
   if (topic === "state") render(data);
   if (topic === "panelData") drawer.render(data);
+  if (topic === "focusFilter") drawer.focusFilter();
+  if (topic === "security") {
+    securityReport = data;
+    drawer.security();
+  }
   if (topic === "dialog") hlsDialog(data);
+  if (topic === "dialogClose") closeDialog();
   if (topic === "menuModel")
     showMenu(
       data.rows,

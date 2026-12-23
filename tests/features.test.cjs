@@ -8,6 +8,7 @@ const {
   generatedPassword,
   loginOrigin,
   fillLogin,
+  readVault,
 } = require("../dist/vault");
 const { loadShield, Shield, connection, threat } = require("../dist/shield");
 const { DeepSleepController, due, excluded } = require("../dist/sleep");
@@ -62,6 +63,63 @@ test("Vault ciphertext, edit, reuse, ownership, expiry, integrity", async (t) =>
   await assert.rejects(v.unlock(1, master, false));
   assert(!v.open(1));
 });
+test("Vault takes many records at once and returns them from a copy", async (t) => {
+  const dir = await mkdtemp(path.join(require("node:os").tmpdir(), "vault-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "vault.bin"),
+    copy = path.join(dir, "copy.hlsvault"),
+    master = generatedPassword(),
+    second = generatedPassword();
+  const v = new Vault(file, () => {});
+  t.after(() => v.lock());
+  const record = (name, secret, login = "ann") => ({
+    origin: "https://" + name + ".example",
+    login,
+    secret,
+  });
+  const secrets = () =>
+    v
+      .list(1)
+      .map((e) => v.entry(1, e.id))
+      .map((e) => e.origin.slice(8, 9) + ":" + e.login + ":" + e.secret)
+      .sort()
+      .join();
+  await v.unlock(1, master, true);
+  await assert.rejects(v.add(2, [record("a", "1")]), "another window");
+  assert.deepEqual(
+    await v.add(1, [record("a", "1"), record("b", "2"), record("a", "1")]),
+    { added: 2, same: 1, different: 0 },
+  );
+  // An older password never replaces the one in use, unless it is asked for.
+  assert.deepEqual(await v.add(1, [record("a", "old"), record("c", "3")]), {
+    added: 1,
+    same: 0,
+    different: 1,
+  });
+  assert.equal(secrets(), "a:ann:1,b:ann:2,c:ann:3");
+  assert.deepEqual(await v.add(1, [record("a", "new")], true), {
+    added: 0,
+    same: 0,
+    different: 1,
+  });
+  await assert.rejects(v.add(1, [record("a", "x"), { origin: "http://a.b" }]));
+  assert.equal(secrets(), "a:ann:new,b:ann:2,c:ann:3");
+  await v.copyTo(copy);
+  assert.deepEqual(await readFile(copy), await readFile(file));
+  // The copy opens on another computer with its own master password.
+  const other = new Vault(path.join(dir, "other.bin"), () => {});
+  t.after(() => other.lock());
+  await other.unlock(1, second, true);
+  await assert.rejects(readVault(copy, second));
+  await assert.rejects(readVault(path.join(dir, "missing"), master));
+  const items = await readVault(copy, master);
+  assert.deepEqual(await other.add(1, items), {
+    added: 3,
+    same: 0,
+    different: 0,
+  });
+  assert.equal(other.list(1).length, 3);
+});
 test("Vault refuses HTTP, credentials in URLs and mismatched origins before page access", async () => {
   assert.equal(
     loginOrigin("https://EXAMPLE.org:443/login"),
@@ -87,6 +145,12 @@ test("Vault refuses HTTP, credentials in URLs and mismatched origins before page
 });
 test("Shield handles boundaries of real offline lists, redirects, stats and AdBlock independently", async () => {
   await loadShield();
+  const request = (url, resourceType, top = "https://example.invalid/") => ({
+    url,
+    resourceType,
+    top,
+    method: "GET",
+  });
   const a = new Shield(),
     b = new Shield();
   for (const kind of ["phishing", "ransomware", "tracking"]) {
@@ -103,12 +167,9 @@ test("Shield handles boundaries of real offline lists, redirects, stats and AdBl
     ]) {
       if (kind === "tracking") {
         assert(
-          a.decide(
-            "https://" + host,
-            "image",
-            { blockTrackers: true },
-            "https://example.invalid",
-          ),
+          a.decide(request("https://" + host, "image"), {
+            blockTrackers: true,
+          }),
         );
       } else {
         assert(threat(host + "."));
@@ -120,13 +181,15 @@ test("Shield handles boundaries of real offline lists, redirects, stats and AdBl
   }
   assert.equal(a.counts.downloads, 6);
   assert.equal(b.counts.downloads, 0);
-  assert(!a.decide("https://example.org/", "mainFrame", defaults));
-  assert(!a.decide("https://notdoubleclick.net/", "image", { adblock: true }));
-  assert.equal(
-    a.decide("https://a.doubleclick.net/", "image", { adblock: true }),
-    "ads",
+  assert(!a.decide(request("https://example.org/", "mainFrame"), defaults));
+  assert(
+    !a.decide(request("https://notdoubleclick.net/", "image"), {
+      adblock: true,
+    }),
   );
-  assert(!a.decide("https://a.doubleclick.net/", "image", { adblock: false }));
+  const banner = request("https://a.doubleclick.net/", "image");
+  assert.equal(a.decide(banner, { adblock: true }), "ads");
+  assert(!a.decide(banner, { adblock: false }));
   assert(connection("https://exаmple.invalid").suspicious);
   assert(!connection("https://пример.рф").suspicious);
   assert(!connection("http://example.org").https);

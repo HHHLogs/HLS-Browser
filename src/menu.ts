@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import path from "node:path";
+import { awaken } from "./layer";
 
 export interface MenuItem {
   label?: string;
@@ -39,6 +40,7 @@ export class MenuHost {
     rows: Row[];
     position: Position;
     focus?: WebContents;
+    placed?: boolean;
   };
   private layer?: WebContentsView;
   private loaded = false;
@@ -64,9 +66,10 @@ export class MenuHost {
   get active() {
     return !!this.pending;
   }
-  position(p: Position) {
-    if (p && Number.isFinite(p.x) && Number.isFinite(p.y))
-      this.anchor = { x: p.x, y: p.y, right: p.right === true };
+  position(input: unknown) {
+    const { x, y, right } = (input ?? {}) as Partial<Position>;
+    if (Number.isFinite(x) && Number.isFinite(y))
+      this.anchor = { x: x!, y: y!, right: right === true };
   }
   open(items: MenuItem[], position = this.anchor, focus?: WebContents) {
     this.hide();
@@ -102,7 +105,7 @@ export class MenuHost {
       return;
     }
     clearTimeout(this.retire);
-    if (!this.layer) this.createLayer();
+    awaken(this.win, this.layer ?? this.createLayer());
     this.paint();
   }
   private createLayer() {
@@ -115,7 +118,6 @@ export class MenuHost {
         preload: path.join(__dirname, "menu-preload.js"),
       },
     }));
-    view.setVisible(false);
     view.setBackgroundColor("#00000000");
     const wc = view.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -154,9 +156,10 @@ export class MenuHost {
         ),
         y: Math.max(6, Math.min(h - height - 6, Math.round(y))),
       });
-      if (!view.getVisible()) {
+      if (!m.placed) {
+        m.placed = true;
+        // Again on top: the page could have opened other layers meanwhile.
         this.win.contentView.addChildView(view);
-        view.setVisible(true);
         wc.focus();
       }
     });
@@ -181,6 +184,7 @@ export class MenuHost {
       .catch(() => {
         if (view === this.layer) this.dispose();
       });
+    return view;
   }
   private paint() {
     const m = this.pending;
@@ -208,10 +212,10 @@ export class MenuHost {
     )
       this.hide();
   }
-  pick(token: number, index: number) {
+  pick(token: unknown, index: unknown) {
     const m = this.pending;
     if (!m || m.token !== token || !Number.isInteger(index)) return;
-    const action = this.valid() ? m.actions[index] : undefined;
+    const action = this.valid() ? m.actions[Number(index)] : undefined;
     this.hide(true);
     action?.();
   }

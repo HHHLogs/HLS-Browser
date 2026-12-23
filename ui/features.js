@@ -198,6 +198,17 @@ function featurePanel(info) {
           ? "Локальное хранилище · блокировка через 3 минуты"
           : "Не менее 12 символов. Без мастер-пароля данные не восстановить.",
       ),
+      ...(info.saving
+        ? [
+            note(
+              tr("После входа будет сохранён пароль:") +
+                " " +
+                info.saving.origin +
+                " · " +
+                info.saving.login,
+            ),
+          ]
+        : []),
       auth,
     );
     if (!info.created) form.append(check);
@@ -263,6 +274,51 @@ function featurePanel(info) {
     body.append(form);
     login.focus();
   }
+  let imported;
+  // What came from a file. The file itself is open to anyone on the disk.
+  function summary() {
+    const { added, same, different, skipped, file } = imported;
+    imported = undefined;
+    const box = el("div", null, "vault-imported");
+    box.append(
+      el("strong", tr("Добавлено записей:") + " " + added),
+      ...[
+        ["Уже были в хранилище:", same],
+        ["Оставлен прежний пароль, в файле другой:", different],
+        ["Пропущено (не сайты или нет пароля):", skipped],
+      ]
+        .filter(([, count]) => count)
+        .map(([label, count]) => note(tr(label) + " " + count)),
+    );
+    if (file)
+      box.append(
+        note(
+          "Пароли в этом файле может прочитать кто угодно. Удалите его, если он больше не нужен.",
+        ),
+        action("Удалить файл безвозвратно", (event) => {
+          event.currentTarget.remove();
+          send("vault", "forget");
+        }),
+      );
+    return box;
+  }
+  function restore(name) {
+    body.replaceChildren();
+    message.textContent = "";
+    const form = el("form"),
+      master = field("Мастер-пароль этой копии", "password");
+    master.required = true;
+    const ok = action("Восстановить", null, "primary");
+    ok.type = "submit";
+    form.append(note(name), master, group(action("Отмена", list), ok));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      send("vault", "restore", master.value);
+      master.value = "";
+    };
+    body.append(form);
+    master.focus();
+  }
   function list() {
     message.textContent = "";
     body.replaceChildren();
@@ -278,7 +334,16 @@ function featurePanel(info) {
       body.append(
         note("Приватное окно · только заполнение для текущего сайта"),
       );
-    else body.append(action("Добавить запись", () => editor(), "primary"));
+    else
+      body.append(
+        action("Добавить запись", () => editor(), "primary"),
+        group(
+          action("Импорт паролей из файла", () => send("vault", "import")),
+          action("Сохранить копию", () => send("vault", "backup")),
+          action("Восстановить из копии", () => send("vault", "pickCopy")),
+        ),
+      );
+    if (imported) body.append(summary());
     body.append(results);
     function filter() {
       results.replaceChildren();
@@ -416,6 +481,7 @@ function featurePanel(info) {
     body.append(
       pref("AdBlock", "adblock"),
       pref("Блокировать трекеры", "blockTrackers"),
+      pref("Не передавать cookie посторонним сайтам", "blockCookies"),
       note("Заблокировано в этом сеансе"),
     );
     const stats = el("div", null, "shield-stats");
@@ -423,13 +489,15 @@ function featurePanel(info) {
       ads: "Реклама",
       tracking: "Трекеры",
       phishing: "Фишинг",
-      ransomware: "Вымогатели",
+      ransomware: "Вредоносные программы",
       downloads: "Опасные загрузки",
     }))
       stats.append(setting(label, el("strong", info.counts[key])));
     body.append(
       stats,
-      note("The Block List Project · списки обновляются вместе с HLS Browser"),
+      note(
+        "EasyList, RU AdList, EasyPrivacy, The Block List Project, malware-filter",
+      ),
     );
     if (site)
       body.append(
@@ -439,6 +507,12 @@ function featurePanel(info) {
           send("siteInfo");
         }),
       );
+    body.append(
+      action("Центр безопасности", () => {
+        close();
+        send("authorities");
+      }),
+    );
   }
   if (name === "vault") lock();
   if (name === "translate") translation();
@@ -449,6 +523,8 @@ function featurePanel(info) {
     receive(topic, data) {
       if (topic === "vaultLocked" && name === "vault") lock();
       else if (topic === "vaultMessage") message.textContent = tr(data);
+      else if (topic === "vaultImported") imported = data;
+      else if (topic === "vaultCopy") restore(data);
       else if (topic === "vaultList") {
         info.created = true;
         entries = data;

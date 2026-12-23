@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { harmlessKeys } from "./permissions";
 import type { Context } from "./sessions";
 
 export function excluded(host: string, list: string) {
@@ -81,7 +82,9 @@ export class TabSleep {
       !url ||
       !["http:", "https:"].includes(url.protocol) ||
       excluded(url.hostname, ctx.profile.settings.sleepExcept) ||
-      ctx.profile.grants[url.origin]?.includes("media")
+      // A frozen page shows no notifications and loses its link with the
+      // signing program. The owner allowed these, so the page stays awake.
+      ctx.profile.grants[url.origin]?.some((key) => !harmlessKeys.includes(key))
     )
       return true;
     for (const id of ctx.busyRequests.values()) if (id === w.id) return true;
@@ -275,7 +278,7 @@ export class DeepSleepController {
     if (!this.pending.size) this.complete();
     else this.watchdog = setTimeout(() => this.complete(), ms);
   }
-  ack(w: SleepWindow, phase: Phase) {
+  ack(w: SleepWindow, phase: unknown) {
     if (phase === this.phase && this.pending.delete(w) && !this.pending.size)
       this.complete();
   }

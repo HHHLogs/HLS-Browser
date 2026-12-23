@@ -10,6 +10,7 @@ import {
   open,
   rename,
 } from "node:fs/promises";
+import { verifyRelease } from "./authenticode.mjs";
 import { createHash, sign } from "node:crypto";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
@@ -26,6 +27,7 @@ const revision = execFileSync("git", ["rev-parse", "HEAD"], {
 const repo = "https://github.com/HHHLogs/HLS-Browser";
 const filename = "HLS-Browser-Setup-x64.exe";
 const source = join(root, "release", filename);
+verifyRelease(source);
 const escape = (s) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 

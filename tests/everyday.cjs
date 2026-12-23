@@ -3,6 +3,7 @@ const { setTimeout: pause } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
+const { ready, savedKey, savedProfile } = require("./saved-profile.cjs");
 const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
@@ -63,10 +64,8 @@ function key(w, keyCode, modifiers = []) {
     w.sendInputEvent({ keyCode, modifiers, type });
 }
 async function run() {
-  const persisted =
-    phase === "dailyRestart"
-      ? JSON.parse(fs.readFileSync(path.join(root, "profile.json"), "utf8"))
-      : null;
+  await ready;
+  const persisted = phase === "dailyRestart" ? savedProfile(root) : null;
   const port = persisted ? Number(new URL(persisted.bookmarks[0].url).port) : 0;
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + server.address().port;
@@ -112,7 +111,13 @@ async function run() {
     );
     assert.equal(win.contentView.children[0].getBounds().y, 124);
     assert.equal(persisted.bookmarks[0].title, "Космос");
-    assert.equal(persisted.transfers.length, 0);
+    assert.equal(persisted.transfers, undefined);
+    const loaded = new (require("../dist/settings").Profile)(
+      path.join(root, "profile.json"),
+      savedKey(root),
+    );
+    await loaded.load();
+    assert.equal(loaded.transfers.length, 0);
     const first = guest();
     await send("window");
     const findOther = () =>
@@ -454,6 +459,39 @@ async function run() {
     "saved bookmark in library",
     '!!$("main .visit")&&$("main .visit").textContent.includes("Космос")',
   );
+  // Thousands of entries open at once and appear while scrolling.
+  await ui(`{
+    const box = el("div");
+    box.id = "long";
+    box.style = "position:fixed;inset:0;overflow:auto;z-index:99";
+    const from = performance.now();
+    box.append(library("history", Array.from({ length: 5000 }, (_, i) => ({
+      url: "https://long.example/" + i, title: "Запись " + i, time: 1e12 + i,
+    }))));
+    document.body.append(box);
+    box.offsetHeight;
+    window.longMs = performance.now() - from;
+  }`);
+  const long = "#long .visit";
+  const drawn = () => ui(`document.querySelectorAll("${long}").length`);
+  console.log("5000 entries opened in", Math.round(await ui("longMs")), "ms");
+  assert((await drawn()) < 500);
+  for (let i = 0; i < 4; i++) {
+    const before = await drawn();
+    await ui('$("#long").scrollTop = $("#long").scrollHeight');
+    await wait(
+      "list grows while scrolling",
+      `document.querySelectorAll("${long}").length>${before}`,
+    );
+  }
+  assert.equal(
+    await ui(`[...document.querySelectorAll("${long}")].every(
+      (n, i) => n.dataset.tip === undefined
+        ? n.title.endsWith("/" + i)
+        : n.dataset.tip.endsWith("/" + i))`),
+    true,
+  );
+  await ui('$("#long").remove()');
   key(w, "F", ["control"]);
   await wait(
     "Ctrl+F focuses bookmark search",
@@ -583,17 +621,18 @@ async function run() {
           ")",
       ),
     );
-    assert.equal(
+    assert.deepEqual(
       await menuRead(
-        'document.querySelectorAll("[role=menuitemcheckbox]").length',
+        'Array.from(document.querySelectorAll("[role=menuitemcheckbox]"),btn=>[btn.querySelector("span").textContent,btn.disabled])',
       ),
-      3,
-    );
-    assert.equal(
-      await menuRead(
-        'document.querySelectorAll("[role=menuitemcheckbox]:disabled").length',
-      ),
-      3,
+      [
+        ["Уведомления", true],
+        ["Камера и микрофон", true],
+        ["Геолокация", true],
+        ["Доступ к программам на этом компьютере", true],
+        ["Разрешить рекламу и счётчики", true],
+        ["Показывать настоящие приметы компьютера", true],
+      ],
     );
     await menuClick("Удалить данные этого сайта");
   };

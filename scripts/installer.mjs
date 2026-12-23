@@ -1,3 +1,4 @@
+import { signWindows } from "./authenticode.mjs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 const dir = "release/HLS Browser-win32-x64";
@@ -35,3 +36,4 @@ const result = spawnSync(
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
+if (result.status === 0) signWindows("release/HLS-Browser-Setup-x64.exe");

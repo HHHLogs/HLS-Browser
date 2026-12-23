@@ -7,7 +7,13 @@ const root = mkdtempSync(
 try {
   const child = spawnSync(
     require("electron"),
-    [path.join(__dirname, "features.cjs"), root],
+    // A window covered by another one must not stop, see run-smoke.cjs.
+    [
+      path.join(__dirname, "features.cjs"),
+      root,
+      "--disable-backgrounding-occluded-windows",
+      "--disable-background-networking",
+    ],
     { timeout: 150000, stdio: "inherit" },
   );
   if (child.status !== 0)

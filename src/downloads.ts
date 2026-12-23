@@ -64,6 +64,10 @@ export class Downloads {
           t.name = path.basename(t.path);
         }
         t.status = status;
+        let finished = 0;
+        profile.transfers = profile.transfers.filter(
+          (row) => active(row) || ++finished <= 1000,
+        );
         update();
       });
     });

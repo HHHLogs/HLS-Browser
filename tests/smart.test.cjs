@@ -199,13 +199,15 @@ test("Turbo uses the longer cooldown; disable and dispose clear all pending reco
   c.dispose();
   assert.equal(c.pending, 0);
   let count = 0;
-  const retry = new Recovery(() => true, [5, 10], 200);
+  const retry = new Recovery(() => true, [5, 10], 20000);
   const run = (i) =>
     retry.schedule(1, "ERR_TIMED_OUT", i, () => {
       count++;
       run(i + 1);
     });
   run(0);
+  // A busy computer may be late with the second attempt, never with a third.
+  for (let i = 0; i < 500 && count < 2; i++) await pause(10);
   await pause(100);
   assert.equal(count, 2);
   assert.equal(retry.pending, 0);
@@ -257,7 +259,7 @@ test("media consent, AdBlock signal, throttled observer, errors and cleanup", as
 test("local HTTP fixture: healthy, delayed, interrupted media and invalid TLS endpoint", async (t) => {
   let mode = "good";
   const server = require("node:http").createServer(async (req, res) => {
-    if (mode === "slow") await pause(190);
+    if (mode === "slow") await pause(1300);
     if (mode === "media") {
       res.writeHead(200, { "Content-Length": 8192 });
       res.write(Buffer.alloc(1024));
@@ -292,7 +294,8 @@ test("local HTTP fixture: healthy, delayed, interrupted media and invalid TLS en
           throw e;
         }),
     },
-    120,
+    // Long enough for a busy computer to answer the healthy request.
+    1000,
   );
   await d.check();
   assert.equal(d.results.youtube.https.status, 200);

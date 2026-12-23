@@ -2,12 +2,17 @@ const { app, BrowserWindow, webContents } = require("electron");
 const { setTimeout: pause } = require("node:timers/promises");
 const { createServer } = require("node:http");
 const assert = require("node:assert/strict");
+const { savedText } = require("./saved-profile.cjs");
 const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.getPreferredSystemLanguages = () => ["ru-RU"];
-if (phase === "pixelReduced")
-  app.commandLine.appendSwitch("force-prefers-reduced-motion");
+// Explicit in both cases: remote desktop asks Windows programs not to animate.
+app.commandLine.appendSwitch(
+  phase === "pixelReduced"
+    ? "force-prefers-reduced-motion"
+    : "force-prefers-no-reduced-motion",
+);
 const server = createServer((req, res) => {
   res.setHeader("Content-Type", "text/html");
   res.end("<title>Page " + req.url + "</title><input>");
@@ -48,10 +53,7 @@ async function run() {
   await check("shell loaded", '!!document.querySelector(".start")');
   if (phase === "pixelReduced") {
     await settled(false);
-    const profile = require("node:fs").readFileSync(
-      require("node:path").join(root, "profile.json"),
-      "utf8",
-    );
+    const profile = savedText(root);
     assert(
       !profile.includes("/pixel") &&
         !profile.includes("inPixel") &&

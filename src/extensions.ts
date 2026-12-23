@@ -5,6 +5,8 @@ import {
   type Session,
   type Extension,
 } from "electron";
+import { webRtcPolicy } from "./startup-policy";
+import { extensionDigest } from "./extension-integrity";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -19,6 +21,7 @@ import type { Profile } from "./settings";
 
 export type Installed = {
   folder: string;
+  digest?: string;
   name: string;
   version: string;
   enabled: boolean;
@@ -29,6 +32,8 @@ export function validRecord(e: Installed) {
     e &&
     typeof e.folder === "string" &&
     /^[a-f0-9-]{36}$/.test(e.folder) &&
+    (e.digest === undefined ||
+      (typeof e.digest === "string" && /^[a-f0-9]{64}$/.test(e.digest))) &&
     typeof e.name === "string" &&
     typeof e.version === "string" &&
     typeof e.enabled === "boolean" &&
@@ -120,27 +125,56 @@ export class ExtensionManager {
       };
     });
   }
-  private async load(folder: string, id?: string) {
+  private async load(
+    folder: string,
+    id?: string,
+    expected?: string,
+    timeout = 10000,
+  ) {
+    if (id && !expected)
+      throw Error("Reinstall extension to confirm its contents");
     const dir = path.join(this.root, folder);
-    const ext = await this.session.extensions.loadExtension(dir, {
-      allowFileAccess: false,
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(Error("Extension timeout"));
+      }, timeout);
     });
-    if (id && ext.id !== id) {
-      this.session.extensions.removeExtension(ext.id);
-      throw Error("id");
+    const operation = async () => {
+      const digest = await extensionDigest(dir, controller.signal);
+      if (expected && expected !== digest) throw Error("Extension changed");
+      controller.signal.throwIfAborted();
+      const ext = await this.session.extensions.loadExtension(dir, {
+        allowFileAccess: false,
+      });
+      if (controller.signal.aborted || (id && ext.id !== id)) {
+        if (![...this.active.values()].some((item) => item.id === ext.id))
+          this.session.extensions.removeExtension(ext.id);
+        throw Error("Extension unavailable");
+      }
+      this.active.set(folder, ext);
+      return { ext, digest };
+    };
+    try {
+      return await Promise.race([operation(), deadline]);
+    } finally {
+      clearTimeout(timer);
     }
-    this.active.set(folder, ext);
-    return ext;
   }
   async restore() {
-    for (const item of this.profile.addons)
-      if (item.enabled) {
-        try {
-          await this.load(item.folder, item.id);
-        } catch {
-          console.warn("Extension unavailable", item.name);
-        }
+    const end = Date.now() + 10000;
+    for (const item of this.profile.addons) {
+      if (!item.enabled) continue;
+      const remaining = end - Date.now();
+      if (remaining <= 0) break;
+      try {
+        await this.load(item.folder, item.id, item.digest, remaining);
+      } catch {
+        console.warn("Extension unavailable", item.name);
       }
+    }
   }
   private unload(folder: string) {
     for (const kind of ["popup", "options"])
@@ -175,6 +209,7 @@ export class ExtensionManager {
     });
     this.windows.set(key, win);
     win.on("closed", () => this.windows.delete(key));
+    win.webContents.setWebRTCIPHandlingPolicy(webRtcPolicy);
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (e) => {
       if (!e.url.startsWith(ext.url)) e.preventDefault();
@@ -193,7 +228,7 @@ export class ExtensionManager {
       title: tr("Выберите папку с manifest.json"),
       properties: ["openDirectory"],
     });
-    if (result.canceled || !result.filePaths.length) return;
+    if (result.canceled || !result.filePaths.length) return false;
     const folder = randomUUID(),
       dir = path.join(this.root, folder);
     await mkdir(this.root, { recursive: true });
@@ -220,11 +255,11 @@ export class ExtensionManager {
         defaultId: 0,
         cancelId: 0,
       });
-      if (confirm.response !== 1) return;
+      if (confirm.response !== 1) return false;
       await stage(result.filePaths[0], dir);
       if ((await readManifest(dir)).raw !== m.raw)
         throw Error("manifest changed");
-      const ext = await this.load(folder);
+      const { ext, digest } = await this.load(folder);
       if (this.profile.addons.some((a) => a.id === ext.id)) {
         this.unload(folder);
         throw Error("duplicate");
@@ -232,10 +267,12 @@ export class ExtensionManager {
       this.profile.addons.push({
         folder,
         id: ext.id,
+        digest,
         name: ext.name,
         version: ext.version,
         enabled: true,
       });
+      return true;
     } finally {
       if (!this.profile.addons.some((a) => a.folder === folder))
         await rm(dir, { recursive: true, force: true });
@@ -250,14 +287,16 @@ export class ExtensionManager {
     if (this.busy) return;
     this.busy = true;
     try {
-      if (action === "install") await this.install(win);
-      else {
+      // A refusal changes nothing: saving would only delay the next click.
+      if (action === "install") {
+        if (!(await this.install(win))) return;
+      } else {
         const item = this.profile.addons.find((i) => i.folder === folder);
         if (!item) return;
         if (action === "popup" || action === "options")
           return await this.open(win, folder, action);
         if (action === "enable" && !this.active.has(folder)) {
-          await this.load(folder, item.id);
+          await this.load(folder, item.id, item.digest);
           item.enabled = true;
         }
         if (action === "disable") {

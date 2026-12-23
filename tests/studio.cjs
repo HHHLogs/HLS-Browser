@@ -4,6 +4,8 @@ const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.getPreferredSystemLanguages = () => ["en-US"];
+// Remote desktop asks Windows programs not to animate; ambient effects are tested.
+app.commandLine.appendSwitch("force-prefers-no-reduced-motion");
 require("../dist/main");
 async function test() {
   while (!BrowserWindow.getAllWindows().length) await wait(30);

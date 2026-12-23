@@ -8,6 +8,8 @@ const [root, dpi] = process.argv.slice(2);
 const scale = Number(dpi),
   out = process.env.HLS_UI_CAPTURES;
 app.commandLine.appendSwitch("force-device-scale-factor", dpi);
+// Remote desktop asks Windows programs not to animate, this run checks effects.
+app.commandLine.appendSwitch("force-prefers-no-reduced-motion");
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.getPreferredSystemLanguages = () => ["ru-RU"];
@@ -18,7 +20,11 @@ Object.assign(profile.settings, {
   nightAnimations: false,
   turboMode: true,
 });
-fs.writeFileSync(path.join(root, "profile.json"), JSON.stringify(profile));
+// Only the saved fields. The running object also holds its storage worker.
+fs.writeFileSync(
+  path.join(root, "profile.json"),
+  JSON.stringify({ welcomeStep: null, settings: profile.settings }),
+);
 const server = require("node:http").createServer((req, res) => {
   if (req.url === "/icon.png") {
     res.setHeader("Content-Type", "image/png");
@@ -341,7 +347,11 @@ async function run() {
   const site = guest();
   await site.executeJavaScript("window.marker=73");
   const layerOpen = async () => {
-    await until("menu layer", () => menu()?.getVisible());
+    // While it loads, the layer is one transparent pixel, see src/layer.ts.
+    await until(
+      "menu layer",
+      () => menu()?.getVisible() && menu().getBounds().width > 1,
+    );
     const v = menu(),
       box = v.getBounds(),
       [a, b] = win.getContentSize();

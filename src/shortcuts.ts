@@ -27,6 +27,7 @@ const control: Record<string, string> = {
   ",": "settings",
 };
 const shifted: Record<string, string> = {
+  a: "tabSearch",
   t: "reopen",
   n: "private",
   o: "bookmarks",

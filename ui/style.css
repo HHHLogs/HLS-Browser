@@ -721,3 +721,13 @@ output {
   border-left-width: 6px;
   border-block-width: 4px;
 }
+
+#address #scheme.failed:disabled {
+  color: #ff7777;
+  opacity: 1;
+}
+
+.tab.sleeping .tabicon {
+  opacity: 0.45;
+  filter: grayscale(1);
+}

@@ -1,20 +1,55 @@
-import { Shield } from "./shield";
 import { NetworkEngine } from "./network";
 import { session, app } from "electron";
 import { randomUUID } from "node:crypto";
 import { Downloads } from "./downloads";
 import { Profile } from "./settings";
-import { allowed, fullscreenOrigin } from "./permissions";
+import { allowed, fullscreenOrigin, sanitizedClipboard } from "./permissions";
+import { AdPlaces } from "./ad-places";
+import path from "node:path";
+import { SiteDisguise } from "./disguise";
+import { SiteLogins } from "./http-login";
+import { LoginOffers } from "./login-offers";
+import { HttpsFirst } from "./https-first";
+import { adRules, Shield } from "./shield";
+import { TrustGuard, type TrustEvent } from "./trust-guard";
+import { installShield, type Raw, type Stopped } from "./session-shield";
+import type { GestureLog } from "./user-gesture";
+
+// The browser's own windows never need permissions, devices or downloads.
+// Electron allows everything in a session that has no handlers.
+export function lockDown(s: Electron.Session) {
+  s.setPermissionCheckHandler(() => false);
+  s.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  s.setDevicePermissionHandler(() => false);
+  s.on("will-download", (e) => e.preventDefault());
+}
 
 export class Context {
   readonly session;
-  readonly shield = new Shield();
+  // Unfinished requests that must not be interrupted by sleep: id, page.
   readonly busyRequests = new Map<number, number>();
   readonly downloads;
   readonly network;
   fullscreen = new WeakMap<
     Electron.WebContents,
     (origin: string) => Promise<boolean>
+  >();
+  gestures = new WeakMap<Electron.WebContents, GestureLog>();
+  readonly shield = new Shield();
+  readonly places: AdPlaces;
+  readonly encrypted;
+  readonly disguise;
+  readonly logins;
+  readonly siteLogins = new SiteLogins();
+  readonly trust: TrustGuard;
+  // Protected sites that answered with a foreign certificate.
+  readonly refused = new Set<string>();
+  onTrust: (event: TrustEvent) => void = () => {};
+  private unshield: () => void;
+  // Tells a tab what was stopped on its page.
+  stopped = new WeakMap<
+    Electron.WebContents,
+    (reason: Stopped, url: string) => void
   >();
   listeners = new Set<(page?: string, origin?: string) => void>();
   constructor(
@@ -25,8 +60,16 @@ export class Context {
       incognito ? randomUUID() : "persist:hls",
       incognito ? { cache: false } : undefined,
     ));
-    s.setPermissionCheckHandler((wc, p, url) =>
-      allowed(profile.grants, url, p, wc?.getURL()),
+    const copying = (
+      wc: Electron.WebContents | null,
+      p: string,
+      url: string,
+      main: boolean,
+    ) => sanitizedClipboard(p, url, main, wc, wc && this.gestures.get(wc));
+    s.setPermissionCheckHandler(
+      (wc, p, url, d) =>
+        copying(wc, p, url, d.isMainFrame) ||
+        allowed(profile.grants, url, p, wc?.getURL()),
     );
     s.setPermissionRequestHandler((wc, p, cb, d) => {
       if (!wc || wc.isDestroyed()) return cb(false);
@@ -42,33 +85,49 @@ export class Context {
         return;
       }
       cb(
-        d.isMainFrame &&
-          allowed(profile.grants, d.requestingUrl, p, wc.getURL()),
+        copying(wc, p, d.requestingUrl, d.isMainFrame) ||
+          (d.isMainFrame &&
+            allowed(profile.grants, d.requestingUrl, p, wc.getURL())),
       );
     });
-    // Electron allows one listener per event. Shield and AdBlock decide together.
-    s.webRequest.onBeforeRequest(
-      { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
-      (d, cb) => {
-        const reason = this.shield.decide(
-          d.url,
-          d.resourceType,
-          profile.settings,
-          d.webContents && !d.webContents.isDestroyed()
-            ? d.webContents.getURL()
-            : undefined,
-        );
-        if (reason && d.resourceType === "media")
-          this.network.metrics.blocked(d.webContentsId);
-        if (
-          !reason &&
-          d.webContentsId &&
-          (!["GET", "HEAD", "OPTIONS"].includes(d.method) ||
-            d.resourceType === "xhr")
-        )
-          this.busyRequests.set(d.id, d.webContentsId);
-        cb({ cancel: !!reason });
-      },
+    this.trust = new TrustGuard(profile.guarded, (event) => {
+      if (event.kind === "blocked") this.refused.add(event.host);
+      this.onTrust(event);
+    });
+    s.setCertificateVerifyProc((request, answer) =>
+      answer(this.trust.check(request)),
+    );
+    this.places = new AdPlaces(
+      adRules,
+      (url) =>
+        profile.settings.adblock &&
+        !profile.grants[new URL(url).origin]?.includes("unshielded"),
+    );
+    this.disguise = new SiteDisguise(
+      (origin) =>
+        profile.settings.disguise &&
+        !profile.grants[origin]?.includes("undisguised"),
+      () => profile.settings.blockTrackers,
+    );
+    this.logins = new LoginOffers(
+      profile.logins,
+      () => !incognito && profile.settings.savePasswords,
+      () => this.update(),
+    );
+    if (!incognito)
+      s.registerPreloadScript({
+        type: "frame",
+        id: "sign-in",
+        filePath: path.join(__dirname, "login-preload.js"),
+      });
+    this.encrypted = new HttpsFirst(() => profile.settings.httpsFirst);
+    this.unshield = installShield(
+      s,
+      profile,
+      this.shield,
+      this.trust,
+      this.encrypted,
+      (raw, reason) => this.watched(raw, reason),
     );
     this.network = new NetworkEngine(
       s,
@@ -91,8 +150,21 @@ export class Context {
       },
     );
   }
+  // Every decision of the shield passes here once.
+  private watched(raw: Raw, reason?: Stopped) {
+    if (reason) {
+      if (raw.resourceType === "media")
+        this.network.metrics.blocked(raw.webContentsId);
+      if (raw.webContents) this.stopped.get(raw.webContents)?.(reason, raw.url);
+    } else if (
+      raw.webContentsId &&
+      (!["GET", "HEAD", "OPTIONS"].includes(raw.method) ||
+        raw.resourceType === "xhr")
+    )
+      this.busyRequests.set(raw.id, raw.webContentsId);
+  }
   update(page?: string, origin?: string) {
-    this.profile.schedule();
+    this.profile.schedule(page);
     for (const fn of this.listeners) fn(page, origin);
   }
   dispose() {
@@ -100,7 +172,9 @@ export class Context {
       this.network.dispose();
       this.downloads.dispose();
       this.session.removeAllListeners("will-download");
-      this.session.webRequest.onBeforeRequest(null);
+      this.unshield();
+      this.session.setCertificateVerifyProc(null);
+      this.trust.forget();
       this.session.setPermissionRequestHandler((_w, _p, cb) => cb(false));
       this.session.setPermissionCheckHandler(() => false);
       this.listeners.clear();

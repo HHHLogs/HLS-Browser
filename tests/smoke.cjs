@@ -3,11 +3,16 @@ const { readFileSync, readdirSync } = require("node:fs");
 
 const path = require("node:path");
 const assert = require("node:assert/strict");
+const { ready, savedProfile } = require("./saved-profile.cjs");
 const { createServer } = require("node:http");
 const { setTimeout: wait } = require("node:timers/promises");
 const [root, phase] = process.argv.slice(2);
-if (phase === "restart")
-  app.commandLine.appendSwitch("force-prefers-reduced-motion");
+// Explicit in both cases: remote desktop asks Windows programs not to animate.
+app.commandLine.appendSwitch(
+  phase === "restart"
+    ? "force-prefers-reduced-motion"
+    : "force-prefers-no-reduced-motion",
+);
 app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.setPath("downloads", root);
@@ -48,14 +53,10 @@ async function until(check, step) {
 }
 const run = (w) => (code) => w.webContents.executeJavaScript(code, true);
 async function test() {
+  await ready;
   const port =
     phase === "restart"
-      ? Number(
-          new URL(
-            JSON.parse(readFileSync(path.join(root, "profile.json"))).windows[0]
-              .urls[1],
-          ).port,
-        )
+      ? Number(new URL(savedProfile(root).windows[0].urls[1]).port)
       : 0;
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + server.address().port;
@@ -461,10 +462,7 @@ async function test() {
   );
   await until(() => {
     try {
-      return (
-        JSON.parse(readFileSync(path.join(root, "profile.json"))).settings
-          .home === false
-      );
+      return savedProfile(root).settings.home === false;
     } catch {
       return false;
     }
@@ -478,7 +476,14 @@ async function test() {
     "restoration target",
   );
   const target = win.contentView.children[0].webContents;
+  // Chromium itself reports a crash after 5–15 seconds when the processor is
+  // busy, in an empty Electron too. The notice still has the usual limit.
+  const gone = new Promise((resolve) =>
+    target.once("render-process-gone", () => resolve(true)),
+  );
   target.forcefullyCrashRenderer();
+  if (!(await Promise.race([gone, wait(60000, false)])))
+    throw Error("timeout: crash event");
   await until(
     () => ui('document.body.innerText.includes("Процесс страницы")'),
     "crash notice",
@@ -492,6 +497,40 @@ async function test() {
     "recover",
   );
   const recovered = win.contentView.children[0].webContents;
+  // A sign-in page closes the window that the site has opened for it.
+  const opened = await ui("state.tabs.length");
+  await recovered.executeJavaScript(
+    `document.body.innerHTML='<button style="position:fixed;inset:0;width:100%;height:100%" onclick="window.open(location.origin+\\'/signed-in\\')">Sign in</button>'`,
+  );
+  recovered.focus();
+  for (const type of ["mouseDown", "mouseUp"])
+    recovered.sendInputEvent({
+      type,
+      x: 90,
+      y: 90,
+      button: "left",
+      clickCount: 1,
+    });
+  const signIn = () =>
+    webContents
+      .getAllWebContents()
+      .find((w) => w.getURL() === base + "/signed-in" && !w.isLoading());
+  await until(() => !!signIn(), "sign-in window");
+  await until(
+    async () => (await ui("state.tabs.length")) === opened + 1,
+    "sign-in tab",
+  );
+  signIn()
+    .executeJavaScript("window.close()")
+    .catch(() => {});
+  await until(
+    async () => (await ui("state.tabs.length")) === opened,
+    "a page that closed itself leaves no tab",
+  );
+  await until(
+    () => ui(`current.url===${JSON.stringify(base + "/restored")}`),
+    "the site that opened it is shown again",
+  );
   await recovered.executeJavaScript('document.title="Сохранённый заголовок"');
   await until(
     () => ui('current.title==="Сохранённый заголовок"'),

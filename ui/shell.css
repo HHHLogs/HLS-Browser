@@ -160,6 +160,17 @@ dialog:not(#welcome)::backdrop {
   line-height: 1.4;
   margin-bottom: 24px;
 }
+#confirm p {
+  margin: -12px 0 18px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+#confirm input {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+}
 #confirm .tools {
   display: flex;
   justify-content: flex-end;
@@ -618,6 +629,31 @@ dialog:not(#welcome)::backdrop {
   height: 15px;
 }
 
+#offer {
+  flex: 0 0 40px;
+  padding: 0 12px 0 calc(var(--rail) + 4px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  border-bottom: var(--hairline);
+  background: var(--panel);
+}
+:root[data-theme="pixel"] #offer {
+  padding-left: 12px;
+}
+#offer[hidden] {
+  display: none;
+}
+#offer span {
+  flex: 1;
+  min-width: 0;
+}
+#offer button {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+}
 #bookmarks-bar {
   flex: 0 0 32px;
   min-height: 32px;

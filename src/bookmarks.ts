@@ -43,6 +43,28 @@ export function saveFolder(profile: Library, tabs: Link[], raw: unknown) {
   return "";
 }
 
+// Bookmarks of another browser keep their folders. Returns how many were new.
+export function adoptBookmarks(
+  profile: Pick<Library, "bookmarks">,
+  links: Link[],
+) {
+  const places = new Map<string, string>();
+  for (const { url, folder } of links) {
+    const address = directAddress(url);
+    if (address && !places.has(address)) places.set(address, field(folder, 60));
+  }
+  const fresh = unbookmarkedTabs(profile.bookmarks, links);
+  for (const { url, title } of fresh) {
+    const folder = places.get(url);
+    profile.bookmarks.push({
+      url,
+      title: field(title, 300),
+      ...(folder ? { folder } : {}),
+    });
+  }
+  return fresh.length;
+}
+
 export function folders(items: Link[]) {
   return [...new Set(items.map((l) => l.folder || "").filter(Boolean))].sort(
     (a, b) => a.localeCompare(b),

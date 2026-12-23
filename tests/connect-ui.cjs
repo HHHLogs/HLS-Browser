@@ -2,6 +2,7 @@ const { app, session, BrowserWindow, powerMonitor } = require("electron");
 const { setTimeout: pause } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { savedText } = require("./saved-profile.cjs");
 const { join } = require("node:path");
 const [root, phase] = process.argv.slice(2);
 app.setPath("userData", root);
@@ -63,7 +64,7 @@ async function run() {
       "https://dns.quad9.net/dns-query",
     ]);
     assert.equal(await ui('$("#setting-autoRecover").checked'), false);
-    const profile = fs.readFileSync(join(root, "profile.json"), "utf8");
+    const profile = savedText(root);
     assert(!/checkedAt|wsOpened|connectResults|do-not-record/.test(profile));
     await click("#setting-secureDns");
     await wait("disable strict DNS", "!state.connect.secureDns");
@@ -150,15 +151,27 @@ async function run() {
   const s = session.fromPartition("persist:hls");
   assert.equal(registrations.length, 1);
   const rule = registrations[0];
-  assert(rule.filter.urls.includes("https://*/*"));
-  for (const resourceType of ["mainFrame", "script"]) {
+  assert.deepEqual(rule.filter.urls, ["<all_urls>"]);
+  const decide = (url, resourceType) => {
     let decision;
     rule.callback(
-      { resourceType, url: "https://ad.doubleclick.net/pixel" },
+      {
+        url,
+        resourceType,
+        method: "GET",
+        initiatorOrigin: "https://a.example",
+      },
       (value) => (decision = value),
     );
-    assert.equal(decision.cancel, resourceType === "script");
+    return !!decision.cancel;
+  };
+  for (const host of ["ad.doubleclick.net", "www.googletagmanager.com"]) {
+    assert.equal(decide("https://" + host + "/x", "script"), true);
+    assert.equal(decide("https://" + host + "/x", "mainFrame"), false);
   }
+  assert.equal(decide("https://cdn.example/x", "script"), false);
+  // The one listener also keeps sites away from this computer.
+  assert.equal(decide("http://127.0.0.1:9/x", "xhr"), true);
   console.log("PASS Connect preserves AdBlock and main-frame exception");
   const requests = [];
   s.resolveHost = async (host, options) => {
@@ -419,10 +432,12 @@ async function run() {
       const stats=globalThis.hlsPlayback();
       globalThis.hlsStop(); v.pause();v.remove(); URL.revokeObjectURL(url);
       return {...stats,detached:!globalThis.hlsPlayback};
-    })()
+    })().catch(e=>({failed:e.name+": "+e.message+", "+document.visibilityState}))
   `,
     },
   ]);
+  // A DOM error loses its text on the way here, so the page names it itself.
+  assert.equal(decoded.failed, undefined);
   assert.equal(decoded.width, 320);
   assert.equal(decoded.height, 180);
   assert(

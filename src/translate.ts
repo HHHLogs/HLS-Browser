@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { WebContents } from "electron";
 
-type Language = "en" | "ru";
+export type Language = "en" | "ru";
 export const language = (text: string): Language | "" => {
   const letters = text.match(/[\p{L}]/gu)?.length || 0;
   if (!letters) return "";

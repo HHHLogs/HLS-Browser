@@ -1,12 +1,21 @@
+import path from "node:path";
+import { BrowserWindow, WebContentsView, type WebContents } from "electron";
+import { restorable } from "./privacy";
+import { eligiblePage, idleDocument, inactiveMs } from "./memory";
+import { watchRenderer } from "./responsiveness";
+import { connectionLabel, explain, noEncryption } from "./security";
+import { connection, dangerous, threat } from "./shield";
+import { calm } from "./calm";
+import { webRtcPolicy } from "./startup-policy";
+import { guardPopups } from "./user-gesture";
 import { TabSleep, due } from "./sleep";
 import { PageTranslation, detect } from "./translate";
-import { threat, connection } from "./shield";
 import { category } from "./connect";
-import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import { zoomFor } from "./zoom";
 import { trail, type Trail } from "./trail";
 import { Workspace } from "./workspace";
 import { favicon, pageTitle, remember } from "./library";
+import type { ForeignTab } from "./snss";
 import { web } from "./navigation";
 import type { Context } from "./sessions";
 
@@ -34,7 +43,16 @@ type Tab = TabOptions & {
   sleep?: TabSleep;
   translation?: PageTranslation;
   firstPage?: Page;
+  sleeping?: boolean;
+  inactiveSince?: number;
+  safeGet?: string;
   opener?: number;
+  blocked?: string;
+  // Advertising and tracking requests stopped on the current page.
+  stopped?: number;
+  localReported?: boolean;
+  // The address without encryption that the user may still open.
+  plain?: string;
   resume?: { direction: "back" | "forward"; trail: Trail };
 };
 type Closed = Omit<Tab, "view" | "error"> & {
@@ -44,6 +62,50 @@ type Closed = Omit<Tab, "view" | "error"> & {
 
 export class Tabs extends Workspace<Tab> {
   private seq = 0;
+  private checking = false;
+  async releaseIdle(now = Date.now()) {
+    if (
+      this.checking ||
+      this.deep ||
+      !this.ctx.profile.settings.sleepTabs ||
+      this.ctx.incognito ||
+      this.ctx.downloads.summary.count
+    )
+      return;
+    const eligible = (t: Tab) =>
+      t !== this.active &&
+      !t.pinned &&
+      !t.error &&
+      t.inactiveSince !== undefined &&
+      now - t.inactiveSince >= inactiveMs &&
+      t.safeGet === t.url &&
+      restorable(t.url, true) &&
+      !!t.view &&
+      !this.ctx.profile.grants[new URL(t.url).origin]?.length &&
+      eligiblePage(t.view.webContents, t.url);
+    const t = this.items.find(eligible);
+    const view = t?.view;
+    if (!t || !view) return;
+    this.checking = true;
+    try {
+      // A frozen page cannot answer whether it holds unsaved work.
+      await t.sleep?.wake();
+      if (
+        (await idleDocument(view.webContents)) &&
+        this.ctx.profile.settings.sleepTabs &&
+        !this.ctx.downloads.summary.count &&
+        t.view === view &&
+        eligible(t)
+      ) {
+        this.dispose(t);
+        t.sleeping = true;
+        this.changed();
+      }
+    } finally {
+      if (t.view === view && t !== this.active) t.inactiveSince = Date.now();
+      this.checking = false;
+    }
+  }
   visible = true;
   deep = false;
   async sweep(now = Date.now()) {
@@ -181,7 +243,7 @@ export class Tabs extends Workspace<Tab> {
   private closed: Closed[] = [];
   private snapshotTab(t: Tab): Closed {
     const { id, url, title, page, pinned, muted, group, firstPage, resume } = t;
-    const history = t.view?.webContents.navigationHistory;
+    const history = t.view?.webContents?.navigationHistory;
     return {
       id,
       url,
@@ -206,6 +268,7 @@ export class Tabs extends Workspace<Tab> {
   recentlyClosed() {
     return this.closed.map(({ id, url, title, page }) => ({
       id,
+      url,
       title: url
         ? pageTitle(url, title)
         : this.ctx.profile.translate(pages[page]),
@@ -242,6 +305,21 @@ export class Tabs extends Workspace<Tab> {
   get current() {
     return this.active?.view?.webContents;
   }
+  // A password of this tab that waits for the user's answer.
+  get offer() {
+    const page = this.current;
+    return page && !page.isDestroyed()
+      ? this.ctx.logins.waiting(page.id)
+      : undefined;
+  }
+  answerOffer(answer: "take" | "drop" | "never") {
+    const page = this.current;
+    if (!page) return;
+    const login = this.ctx.logins[answer](page.id);
+    this.layout();
+    this.changed();
+    return login || undefined;
+  }
   // Older sessions have URLs only. Resolve labels without waking sleeping tabs.
   private knownTitle(url: string) {
     const p = this.ctx.profile;
@@ -273,14 +351,32 @@ export class Tabs extends Workspace<Tab> {
     else if (this.active) this.changed();
     return t;
   }
+  // Tabs of another browser. Each one loads when the user opens it.
+  adopt(list: ForeignTab[]) {
+    const open = new Set(this.items.map((t) => t.url));
+    let count = 0;
+    for (const { url, title, pinned, group } of list) {
+      const address = web(url);
+      if (!address || open.has(address)) continue;
+      open.add(address);
+      count++;
+      const tab = this.add(address, "home", false);
+      tab.title = pageTitle(address, title);
+      tab.group = group.trim().slice(0, 24);
+      if (pinned) this.organize(tab, "pin", undefined);
+    }
+    return count;
+  }
   select(t: Tab) {
     if (!t || !this.items.includes(t)) return;
     this.find(false);
-    if (this.active !== t) {
-      this.active?.translation?.pause();
-      if (this.active?.sleep) this.active.sleep.since = Date.now();
+    if (this.active && this.active !== t) {
+      this.active.inactiveSince = Date.now();
+      this.active.translation?.pause();
+      if (this.active.sleep) this.active.sleep.since = Date.now();
     }
     this.active = t;
+    t.inactiveSince = undefined;
     if (!this.deep) void t.sleep?.wake().then(() => t.translation?.poll());
     if (!this.visible) {
       this.changed();
@@ -313,7 +409,8 @@ export class Tabs extends Workspace<Tab> {
       this.fullscreenInset ??
       92 +
         (this.ctx.profile.settings.bookmarkBar ? 32 : 0) +
-        (this.finding ? 36 : 0);
+        (this.finding ? 36 : 0) +
+        (this.offer ? 40 : 0);
     this.overlay?.(
       !x && !this.covered && !this.deep && this.fullscreenInset === undefined
         ? view
@@ -344,6 +441,14 @@ export class Tabs extends Workspace<Tab> {
     }
     this.dispose(t);
     this.changed();
+  }
+  // A site may close the window it has opened, as sign-in pages do. Chromium
+  // destroys the page, and its tab must go as well. A tab that was given a new
+  // page or left by the browser itself has another view by now.
+  vanished(t: Tab, view: WebContentsView) {
+    if (t.view !== view || this.win.isDestroyed()) return;
+    this.dispose(t);
+    this.close(t);
   }
   private restoreTab(record: Closed, duplicate = false) {
     const { url, page, title, group, muted, firstPage, resume, trail, index } =
@@ -377,9 +482,10 @@ export class Tabs extends Workspace<Tab> {
     );
   }
   dispose(t: Tab) {
-    const view = t.view;
-    if (view && !view.webContents.isDestroyed())
-      this.ctx.network.recovery.cancel(view.webContents.id);
+    const view = t.view,
+      // A destroyed page leaves its view empty.
+      page = view?.webContents?.isDestroyed() === false && view.webContents;
+    if (page) this.ctx.network.recovery.cancel(page.id);
     t.sleep = undefined;
     t.translation?.pause();
     t.translation = undefined;
@@ -389,8 +495,7 @@ export class Tabs extends Workspace<Tab> {
       this.win.contentView.removeChildView(view);
       this.shown = undefined;
     }
-    if (view && !view.webContents.isDestroyed())
-      view.webContents.close({ waitForBeforeUnload: false });
+    if (page) page.close({ waitForBeforeUnload: false });
   }
   private internal(page: Page, direction: "back" | "forward") {
     this.find(false);
@@ -454,6 +559,8 @@ export class Tabs extends Workspace<Tab> {
     if (!web(url)) return;
     if (!t.url && !saved) t.firstPage = t.page;
     t.resume = undefined;
+    t.sleeping = false;
+    t.safeGet = undefined;
     if (t.view?.webContents.isCrashed()) this.dispose(t);
     if (!t.view) t.view = this.create(t);
     t.error = "";
@@ -465,42 +572,56 @@ export class Tabs extends Workspace<Tab> {
     const navigation = saved
       ? w.navigationHistory.restore(saved)
       : w.loadURL(url);
-    void navigation.catch((e) => {
-      if (t.view?.webContents !== w || w.isDestroyed() || t.url !== url) return;
-      // loadURL is our own GET. Never replay a form, redirect, history entry,
-      // or navigation initiated inside a page. did-fail-load may have fired first.
-      if (
-        !saved &&
-        this.ctx.profile.settings.connectEnabled &&
-        this.ctx.profile.settings.autoRecover &&
-        this.visible &&
-        t === this.active
-      ) {
-        recovery.schedule(w.id, e.code, attempt, () => {
-          if (
-            this.visible &&
-            this.active === t &&
-            t.view?.webContents === w &&
-            !w.isDestroyed() &&
-            !w.isCrashed() &&
-            !w.isLoadingMainFrame() &&
-            t.error &&
-            t.url === url &&
-            this.ctx.profile.settings.connectEnabled &&
-            this.ctx.profile.settings.autoRecover
-          )
-            this.load(t, url, undefined, attempt + 1);
-        });
-      }
-      if (t.error) return;
-      if (e.code === "ERR_ABORTED") {
-        if (web(w.getURL())) {
-          t.url = w.getURL();
-          t.title = pageTitle(t.url, w.getTitle());
-          this.changed();
-        } else if (!w.isLoading()) this.fail(t, "Загрузка остановлена");
-      } else this.fail(t, e.code || "Ошибка соединения");
-    });
+    void navigation.then(
+      () => {
+        if (
+          !saved &&
+          t.view?.webContents === w &&
+          !w.isDestroyed() &&
+          t.url === url &&
+          w.getURL() === url
+        )
+          t.safeGet = url;
+      },
+      (e) => {
+        if (t.view?.webContents !== w || w.isDestroyed() || t.url !== url)
+          return;
+        // loadURL is our own GET. Never replay a form, redirect, history entry,
+        // or navigation initiated inside a page. did-fail-load may have fired first.
+        if (
+          !saved &&
+          !t.plain &&
+          this.ctx.profile.settings.connectEnabled &&
+          this.ctx.profile.settings.autoRecover &&
+          this.visible &&
+          t === this.active
+        ) {
+          recovery.schedule(w.id, e.code, attempt, () => {
+            if (
+              this.visible &&
+              this.active === t &&
+              t.view?.webContents === w &&
+              !w.isDestroyed() &&
+              !w.isCrashed() &&
+              !w.isLoadingMainFrame() &&
+              t.error &&
+              t.url === url &&
+              this.ctx.profile.settings.connectEnabled &&
+              this.ctx.profile.settings.autoRecover
+            )
+              this.load(t, url, undefined, attempt + 1);
+          });
+        }
+        if (t.error) return;
+        if (e.code === "ERR_ABORTED") {
+          if (web(w.getURL())) {
+            t.url = w.getURL();
+            t.title = pageTitle(t.url, w.getTitle());
+            this.changed();
+          } else if (!w.isLoading()) this.fail(t, "Загрузка остановлена");
+        } else this.fail(t, e.code || "Ошибка соединения");
+      },
+    );
     if (this.visible && t === this.active) {
       this.layout();
       w.focus();
@@ -508,11 +629,15 @@ export class Tabs extends Workspace<Tab> {
     this.changed();
   }
   fail(t: Tab, error: string) {
-    const reason = threat(URL.parse(t.url)?.hostname ?? "");
+    // Only when the request itself was stopped. A listed site opened at the
+    // owner's own risk can fail for an ordinary reason.
+    const reason =
+      /^(-20|ERR_BLOCKED_BY_CLIENT)$/.test(error) &&
+      threat(URL.parse(t.url)?.hostname ?? "");
     t.error = reason
       ? reason === "phishing"
         ? "HLS Shield · Адрес в списке фишинга"
-        : "HLS Shield · Источник программ-вымогателей"
+        : "HLS Shield · Источник вредоносных программ"
       : error;
     if (t === this.active) this.layout();
     this.changed();
@@ -529,6 +654,13 @@ export class Tabs extends Workspace<Tab> {
         guest.zoomFactor = zoomFor(this.ctx.profile, guest.getURL()) / 100;
     }
   }
+  // Some pages change their title many times a second, in every open tab.
+  private retitled = calm(() => {
+    if (!this.win.isDestroyed()) this.changed();
+  }, 250);
+  private notice(text: string) {
+    this.win.webContents.send("ui", "notice", this.ctx.profile.translate(text));
+  }
   create(t: Tab) {
     const view = new WebContentsView({
       webPreferences: {
@@ -539,22 +671,101 @@ export class Tabs extends Workspace<Tab> {
         nodeIntegration: false,
         webSecurity: true,
         navigateOnDragDrop: false,
+        // Frames need the disguise too. The sandbox keeps Node away from it.
+        nodeIntegrationInSubFrames: true,
+        preload: path.join(__dirname, "disguise-preload.js"),
       },
     });
     const w = view.webContents;
+    w.ipc.on("disguise", (event, site) => {
+      event.returnValue = this.ctx.disguise.plan(site);
+    });
+    // The page and the one before it: a sign-in is reported on leaving.
+    let origins: string[] = [];
+    w.on("did-navigate", (_, url) => {
+      if (web(url)) origins = [new URL(url).origin, ...origins].slice(0, 2);
+    });
+    w.ipc.on("login", (event, found) => {
+      const frame = event.senderFrame;
+      if (frame && frame !== w.mainFrame) return;
+      if (valid() && this.ctx.logins.notice(contentsId, found, origins)) {
+        if (t === this.active) this.layout();
+        sync();
+      }
+    });
     const contentsId = w.id;
     w.once("destroyed", () => {
       for (const [key, id] of this.ctx.busyRequests)
         if (id === contentsId) this.ctx.busyRequests.delete(key);
+      this.ctx.network.recovery.cancel(contentsId);
+      this.ctx.encrypted.begin(contentsId);
+      this.ctx.logins.drop(contentsId);
+      this.ctx.siteLogins.begin(contentsId);
+      clearTimeout(silence);
+      this.vanished(t, view);
     });
+    // Some old sites do not even refuse encryption, they keep silent.
+    let silence: NodeJS.Timeout | undefined;
+    const unencrypted = (error: string) => {
+      const plain = this.ctx.encrypted.refused(contentsId, error);
+      if (!plain) return false;
+      t.plain = plain;
+      t.url = plain;
+      this.fail(t, noEncryption);
+      return true;
+    };
     this.bind(w);
     this.ctx.network.metrics.bind(w);
+    this.ctx.places.bind(w);
+    // Where the page is going to: it may ask for a login before it opens.
+    let heading = "";
+    w.on("did-redirect-navigation", (e) => {
+      if (e.isMainFrame) heading = e.url;
+    });
+    w.on("login", (event, { url }, server, answer) => {
+      const shown = [heading, w.getURL()];
+      if (
+        !valid() ||
+        !this.ctx.siteLogins.ask(contentsId, { url, ...server }, shown, answer)
+      )
+        return;
+      event.preventDefault();
+      // The site has answered. Now it waits for the user.
+      clearTimeout(silence);
+      sync();
+    });
     w.on("did-start-navigation", (e) => {
-      if (e.isMainFrame && !e.isSameDocument)
+      if (e.isMainFrame) t.safeGet = undefined;
+      if (e.isMainFrame && !e.isSameDocument) {
+        heading = e.url;
+        this.ctx.siteLogins.begin(contentsId);
+        sync();
+        t.blocked = undefined;
+        t.stopped = 0;
+        t.localReported = false;
         this.ctx.network.recovery.cancel(w.id);
+        this.ctx.encrypted.begin(w.id);
+        t.plain = "";
+        clearTimeout(silence);
+        silence = setTimeout(() => {
+          if (valid() && !t.error && unencrypted("ERR_TIMED_OUT")) w.stop();
+        }, 12000);
+      }
     });
     w.setAudioMuted(t.muted);
-    const valid = () => t.view === view && !w.isDestroyed();
+    const valid = () =>
+      t.view === view && !w.isDestroyed() && !this.win.isDestroyed();
+    watchRenderer(
+      this.win,
+      w,
+      (s) => this.ctx.profile.translate(s),
+      () => valid() && this.active === t && this.visible && !this.covered,
+      () => {
+        this.dispose(t);
+        this.load(t, t.url);
+      },
+      () => this.close(t),
+    );
     const sync = () => {
       if (valid()) this.changed();
     };
@@ -573,11 +784,36 @@ export class Tabs extends Workspace<Tab> {
           this.win.webContents.send("ui", "translationStatus", status);
       },
     );
-    w.setWindowOpenHandler(({ url, disposition }) => {
-      if (valid() && web(url))
-        this.add(url, "home", disposition !== "background-tab");
-      return { action: "deny" };
+    w.setWebRTCIPHandlingPolicy(webRtcPolicy);
+    this.ctx.stopped.set(w, (reason) => {
+      if (!valid()) return;
+      if (reason === "ads" || reason === "tracking")
+        t.stopped = (t.stopped ?? 0) + 1;
+      if (reason === "local" && !t.localReported) {
+        t.localReported = true;
+        if (t === this.active && this.visible)
+          this.notice(
+            "Сайт пытался обратиться к программе на вашем компьютере или в домашней сети. Доступ закрыт, разрешить его можно в меню сайта.",
+          );
+      }
     });
+    this.ctx.gestures.set(
+      w,
+      guardPopups(
+        w,
+        (url, background) => {
+          if (valid()) this.add(url, "home", !background);
+        },
+        (url) => {
+          if (!valid()) return;
+          t.blocked = url;
+          if (t === this.active && this.visible)
+            this.notice(
+              "Сайт пытался открыть новую вкладку без вашего нажатия. Она заблокирована.",
+            );
+        },
+      ),
+    );
     w.on("will-navigate", (e) => {
       if (!web(e.url)) e.preventDefault();
     });
@@ -636,7 +872,7 @@ export class Tabs extends Workspace<Tab> {
       if (valid() && web(t.url) && w.getURL() === t.url && !t.error) {
         t.title = pageTitle(t.url, title);
         updateTitle();
-        sync();
+        this.retitled();
       }
     });
     const visited = (url: string, sameDocument = false) => {
@@ -658,6 +894,7 @@ export class Tabs extends Workspace<Tab> {
       sync();
     };
     w.on("did-navigate", (_, url) => {
+      clearTimeout(silence);
       if (valid()) w.setZoomFactor(zoomFor(this.ctx.profile, url) / 100);
       visited(url);
     });
@@ -711,13 +948,20 @@ export class Tabs extends Workspace<Tab> {
     });
     w.on("did-fail-load", (_, code, reason, url, main) => {
       if (!valid() || !main || code === -3) return;
+      clearTimeout(silence);
+      if (unencrypted(reason)) return;
       if (reason === "ERR_NETWORK_CHANGED") this.ctx.network.signal("change");
       else this.ctx.network.smart.failure(category(reason));
       if (web(url) && t.url !== url) {
         t.url = url;
         t.title = this.knownTitle(url);
       }
-      this.fail(t, reason || String(code));
+      this.fail(
+        t,
+        this.ctx.refused.has(URL.parse(url)?.hostname ?? "")
+          ? "Защищённый сайт ответил чужим сертификатом. Соединение остановлено."
+          : reason || String(code),
+      );
     });
     w.on("render-process-gone", (_, d) => {
       if (valid())
@@ -757,6 +1001,7 @@ export class Tabs extends Workspace<Tab> {
       forward: h?.canGoForward() || this.active.resume?.direction === "forward",
       zoom: Math.round((w?.zoomFactor || 1) * 100),
       finding: this.finding,
+      offer: this.offer,
       tabs: this.items.map(
         ({
           id,
@@ -769,8 +1014,9 @@ export class Tabs extends Workspace<Tab> {
           pinned,
           muted,
           sleep,
+          sleeping,
         }) => ({
-          sleeping: !!sleep?.frozen,
+          sleeping: !!sleep?.frozen || !!sleeping,
           loaded: !!view,
           group,
           pinned,
@@ -780,6 +1026,18 @@ export class Tabs extends Workspace<Tab> {
           url,
           title: url ? title : this.ctx.profile.translate(pages[page]),
           error: this.ctx.profile.translate(error),
+          explain: this.ctx.profile.translate(explain(error)),
+          danger: !!error && dangerous(url),
+          plain: error === noEncryption,
+          connection: this.ctx.profile.translate(
+            connectionLabel(
+              url,
+              error,
+              !!view?.webContents.isLoadingMainFrame(),
+              !!view && view.webContents.getURL() === url,
+              this.ctx.trust.seen(URL.parse(url)?.hostname ?? ""),
+            ),
+          ),
           loading: view?.webContents.isLoadingMainFrame(),
           audible: view?.webContents.isCurrentlyAudible() ?? false,
         }),

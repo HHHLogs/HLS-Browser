@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="suggestions.css" />
     <link rel="stylesheet" href="personal.css" />
     <link rel="stylesheet" href="connect.css" />
+    <link rel="stylesheet" href="security.css" />
     <link rel="stylesheet" href="controls.css" />
     <link rel="stylesheet" href="features.css" />
   </head>
@@ -259,6 +260,12 @@
         ></button>
       </div>
     </aside>
+    <div id="offer" role="status" hidden>
+      <span class="truncate"></span>
+      <button class="primary" data-action="offerSave"></button>
+      <button data-action="offerLater"></button>
+      <button data-action="offerNever"></button>
+    </div>
     <form id="find" hidden>
       <input id="needle" placeholder="Найти на странице" /><span
         id="matches"
@@ -319,6 +326,7 @@
     <script src="welcome.js"></script>
     <script src="island.js"></script>
     <script src="ambient.js"></script>
+    <script src="tab-search.js"></script>
     <script src="drawer.js"></script>
     <script src="placement.js"></script>
     <script src="personal.js"></script>
@@ -327,9 +335,11 @@
     <script src="suggestions.js"></script>
     <script src="omnibox.js"></script>
     <script src="downloads.js"></script>
+    <script src="long-list.js"></script>
     <script src="bookmarks.js"></script>
     <script src="updates.js"></script>
     <script src="connect.js"></script>
+    <script src="security.js"></script>
     <script src="menu.js"></script>
     <script src="features.js"></script>
     <script src="renderer.js"></script>

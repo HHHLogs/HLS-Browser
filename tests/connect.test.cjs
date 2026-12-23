@@ -15,7 +15,9 @@ const { ServiceMetrics } = require("../dist/service-metrics");
 
 test("resolver is off or strict only, provider allowlist, no automatic fallback", () => {
   const p = new Profile();
+  // Encryption waits for the first answer of a service.
   assert.equal(resolverOptions(p.settings).secureDnsMode, "off");
+  assert.equal(p.settings.dnsChosen, false);
   change(p.settings, "secureDns", true);
   for (const name of Object.keys(providers)) {
     change(p.settings, "dnsProvider", name);
@@ -90,7 +92,10 @@ test("deadline, abort and resolver switch do not leak stale results", async () =
   assert.equal(d.results.telegram.dns.error, "timeout");
   assert.equal(d.results.youtube.https.error, "timeout");
 });
-test("recovery offline queue is bounded and does not retry certificate, blocked or permanent errors", async () => {
+test("recovery offline queue is bounded and does not retry certificate, blocked or permanent errors", (t) => {
+  // A controlled clock: a busy computer must not expire the queue early.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const pause = (ms) => t.mock.timers.tick(ms);
   let online = false,
     retried = 0;
   const q = new Recovery(() => online, [5, 15], 180);
@@ -109,22 +114,22 @@ test("recovery offline queue is bounded and does not retry certificate, blocked 
   q.schedule(2, "ERR_CONNECTION_RESET", 1, retry);
   q.schedule(3, "ERR_TIMED_OUT", 2, retry);
   q.cancel(2);
-  await pause(20);
+  pause(20);
   assert.equal(retried, 0);
   online = true;
   q.connection();
-  await pause(35);
+  pause(35);
   assert.equal(retried, 1);
   q.connection(true);
   q.schedule(4, "ERR_NETWORK_CHANGED", 0, retry);
-  await pause(15);
+  pause(15);
   assert.equal(retried, 1);
   q.connection();
-  await pause(15);
+  pause(15);
   assert.equal(retried, 2);
   q.schedule(5, "ERR_NAME_NOT_RESOLVED", 0, retry);
   q.cancel();
-  await pause(15);
+  pause(15);
   assert.equal(retried, 2);
 });
 test("isolated, aggregate service counters, no access to chat or authorization data", async () => {

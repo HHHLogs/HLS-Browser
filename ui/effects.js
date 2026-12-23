@@ -147,25 +147,47 @@ function installTooltips() {
     window.addEventListener(name, hide, true);
   effects.addEventListener("change", hide);
 }
-function hlsDialog({ message, confirm }) {
+let closeDialog = () => {};
+function hlsDialog({ message, confirm, cancel, note, fields = [] }) {
   const modal = el("dialog");
   modal.id = "confirm";
   modal.setAttribute("aria-labelledby", "confirm-message");
   const heading = el("h2", message);
   heading.id = "confirm-message";
   const actions = el("div", null, "tools");
+  const inputs = fields.map(({ label, text }) => {
+    const input = el("input");
+    input.type = text ? "text" : "password";
+    input.autocomplete = "off";
+    input.maxLength = 512;
+    input.placeholder = input.ariaLabel = label;
+    input.onkeydown = (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      finish(true);
+    };
+    return input;
+  });
   // Send the decision in the same event as dismissal. Waiting for the
   // asynchronous close event could swallow the next keyboard shortcut.
   function finish(ok) {
     if (!modal.isConnected) return;
     modal.close();
     modal.remove();
-    send("answer", ok);
+    send(
+      "answer",
+      ok,
+      inputs.map((input) => input.value),
+    );
+    for (const input of inputs) input.value = "";
   }
+  closeDialog = () => finish(false);
   if (confirm !== "OK")
-    actions.append(button(tr("Отмена"), () => finish(false)));
+    actions.append(button(cancel || tr("Отмена"), () => finish(false)));
   actions.append(button(confirm, () => finish(true), "primary"));
-  modal.append(icon("shield-check"), heading, actions);
+  modal.append(icon("shield-check"), heading);
+  if (note) modal.append(el("p", note));
+  modal.append(...inputs, actions);
   document.body.append(modal);
   modal.oncancel = (e) => {
     e.preventDefault();
@@ -173,7 +195,7 @@ function hlsDialog({ message, confirm }) {
   };
   modal.onclose = () => finish(false);
   modal.showModal();
-  actions.firstChild.focus();
+  (inputs[0] ?? actions.firstChild).focus();
 }
 const tabMotion = new (class TabMotionController {
   capture(bar) {
