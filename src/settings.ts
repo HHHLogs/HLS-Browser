@@ -31,6 +31,7 @@ export const defaults = {
   language: "ru" as Language,
   theme: "dark" as "dark" | "light",
   saveHistory: true,
+  closeToTray: process.platform === "win32",
   sleepTabs: false,
   checkUpdates: true,
   updateLists: true,
@@ -163,6 +164,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "dnsChosen" ||
       key === "autoRecover" ||
       key === "saveHistory" ||
+      key === "closeToTray" ||
       key === "sleepTabs" ||
       key === "checkUpdates" ||
       key === "updateLists" ||

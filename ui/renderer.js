@@ -1086,6 +1086,19 @@ function settings(grants, previous) {
   group(
     tr("При запуске"),
     setting(tr("Восстанавливать окна и вкладки"), "restore"),
+    ...(!state.incognito
+      ? [
+          setting(tr("При закрытии оставлять браузер в трее"), "closeToTray"),
+          row(
+            el(
+              "small",
+              tr(
+                "Последнее обычное окно скрывается. Для полного выхода нажмите правой кнопкой на значок HLS в трее и выберите «Выйти из HLS Browser».",
+              ),
+            ),
+          ),
+        ]
+      : []),
     row(
       el(
         "small",
