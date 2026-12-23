@@ -303,7 +303,8 @@ test("the schedule survives a failed check and stops on request", async (t) => {
     },
     () => assert.fail(),
   );
-  watch.start(10, 100);
+  // After a failure the short pause counts, not the ordinary one.
+  watch.start(10, 5000, 100);
   t.mock.timers.tick(10);
   await settle();
   assert.equal(reads, 1);
@@ -311,7 +312,7 @@ test("the schedule survives a failed check and stops on request", async (t) => {
   await settle();
   assert.equal(reads, 2);
   watch.stop();
-  t.mock.timers.tick(1000);
+  t.mock.timers.tick(10000);
   await settle();
   assert.equal(reads, 2);
 });

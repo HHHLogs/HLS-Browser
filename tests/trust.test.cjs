@@ -253,3 +253,39 @@ test("new Windows roots are reported once and the first look is silent", () => {
   assert.deepEqual(removed.added, []);
   assert.equal(compareRoots(removed.known, both).added.length, 1);
 });
+
+test("only the ministry's own certificates pass as Russian Trusted", async (t) => {
+  const line = (store, item) =>
+    store + " " + new X509Certificate(item.pem).raw.toString("base64");
+  const [real, twin] = await Promise.all([
+    pki.issue("ministry", "Russian Trusted Root CA", "root"),
+    pki.issue("ministryTwin", "Russian Trusted Root CA", "root"),
+  ]);
+  const [sub, twinSub] = await Promise.all([
+    pki.issue("ministrySub", "Russian Trusted Sub CA", "sub", "ministry"),
+    pki.issue("twinSub", "Russian Trusted Sub CA", "sub", "ministryTwin"),
+  ]);
+  const genuine = (...lines) =>
+    parseRoots(lines.join("\n")).map((c) => c.genuine);
+  // The names are right, the fingerprint of the root is not.
+  assert.deepEqual(
+    genuine(line("Root", real), line("CA", sub), line("Root", pki.root)),
+    [false, false, undefined],
+  );
+  // From here on the first one plays the ministry.
+  const info = require("../dist/cert-info"),
+    { russianRoot } = info;
+  t.after(() => (info.russianRoot = russianRoot));
+  info.russianRoot = new X509Certificate(real.pem).fingerprint256;
+  assert.deepEqual(
+    genuine(
+      line("Root", twin),
+      line("CA", twinSub),
+      line("Root", real),
+      line("CA", sub),
+    ),
+    [false, false, true, true],
+  );
+  // Without the root nothing confirms its intermediate.
+  assert.deepEqual(genuine(line("CA", sub)), [false]);
+});

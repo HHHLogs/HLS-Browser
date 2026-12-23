@@ -15,13 +15,21 @@ export class RootWatch {
     private store: RootStore,
     private notify: (fresh: StoreItem[]) => void,
   ) {}
-  start(first = 90_000, every = 6 * 3600_000) {
+  // After a failure the next look comes sooner: a new root must not wait for
+  // hours because the computer was busy.
+  start(first = 90_000, every = 6 * 3600_000, again = 15 * 60_000) {
     this.stop();
     const next = (delay: number) => {
       this.timer = setTimeout(() => {
         void this.check()
-          .catch((e) => console.warn("Windows root check failed", e))
-          .then(() => this.timer && next(every));
+          .then(
+            () => every,
+            (e) => {
+              console.warn("Windows root check failed", e);
+              return again;
+            },
+          )
+          .then((pause) => this.timer && next(pause));
       }, delay);
       this.timer.unref();
     };

@@ -145,8 +145,8 @@ app
       await go(url);
       await until(() => visits > before, "protected visit");
       await ui('window.hls.send("authorities")');
-      // Windows needs 3–11 seconds here on a busy computer. The browser gives
-      // it 20 and then says that it failed.
+      // Windows needs 3–17 seconds here on a busy computer. The browser gives
+      // it 60 and then says that it failed.
       await until(
         async () => {
           if (
@@ -158,7 +158,7 @@ app
           return ui("securityReport?.checked");
         },
         "Windows certificates",
-        330,
+        900,
       );
       await shot("security-windows");
       server.setSecureContext(forged);
