@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/banner.svg" alt="HLS Browser" width="100%"></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.7--alpha-3989db" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.1.8--alpha-3989db" alt="Version">
   <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status">
   <img src="https://img.shields.io/badge/engine-Chromium-blue" alt="Engine">
   <a href="https://hhhlogs.github.io/HLS-Browser/"><img src="https://img.shields.io/badge/Website-HLS%20Browser-3989db?logo=github" alt="Official website"></a>
@@ -9,7 +9,7 @@
 
 # HLS Browser
 
-**0.1.7 Alpha** — настольный браузер на Electron и Chromium. Интерфейс доступен на русском и английском языках. Это тестовый выпуск для разработки и проверки на целевых ОС.
+**0.1.8 Alpha** — настольный браузер на Electron и Chromium. Интерфейс доступен на русском и английском языках. Это тестовый выпуск для разработки и проверки на целевых ОС.
 
 [Скачать установщик для Windows x64](https://hhhlogs.github.io/HLS-Browser/) · [История изменений](https://hhhlogs.github.io/HLS-Browser/changelog.html) · [Контрольная сумма SHA-256](https://hhhlogs.github.io/HLS-Browser/SHA256.txt)
 
@@ -31,6 +31,14 @@ npm run dev
 ```
 
 Команды `npm start` и `npm run dev` компилируют TypeScript и запускают приложение. После изменений в основном процессе перезапустите его.
+
+## Системный трей
+
+В Windows крестик последнего обычного окна оставляет HLS Browser в трее. Повторный запуск или левый клик по значку возвращает окно и открытые вкладки. Правый клик открывает меню с командами новой вкладки, приватного окна, Pixel Mode, загрузок, сна и выхода.
+
+При закрытии окна в Pixel Mode приватное пространство удаляется. Обычные вкладки остаются в трее. Отдельные приватные окна и дополнительные обычные окна закрываются полностью. Скрытие окна не запускает очистку при выходе и не останавливает загрузки. Для полного завершения выберите «Выйти из HLS Browser» в меню значка.
+
+Настройка «При закрытии оставлять браузер в трее» расположена в разделе «При запуске». В Linux включайте её только при наличии системного трея. Поведение кликов зависит от окружения рабочего стола. Для проверки обработчиков и окон в Electron используйте `npm run test:tray`.
 
 ## Первый запуск
 

@@ -1,3 +1,4 @@
+import { BrowserTray, type TrayAction } from "./tray";
 import { installCertificatePolicy } from "./certificates";
 import { SecurityDesk } from "./security-desk";
 import { RootWatch } from "./root-watch";
@@ -137,6 +138,28 @@ function startSweep() {
 let exiting = false;
 let wizard: Browser | undefined;
 const pendingLinks: string[] = [];
+let recent: Browser | undefined;
+const tray = new BrowserTray((action) => {
+  if (exiting) return;
+  const target =
+    wizard ??
+    recent ??
+    [...windows].find((b) => !b.base.incognito) ??
+    [...windows][0];
+  if (target)
+    void target
+      .trayAction(action)
+      .catch((e) => console.error("Tray action failed", e));
+});
+function syncTray() {
+  if (exiting) return;
+  const s = regular.profile.settings;
+  const wasAvailable = tray.available;
+  tray.configure(s.closeToTray, s.language === "en", deep.active);
+  if (wasAvailable && !tray.available)
+    for (const b of windows)
+      if (!b.win.isVisible() && !b.win.isMinimized()) b.win.show();
+}
 export function openExternalLink(url?: string) {
   let browser = wizard ?? [...windows].find((b) => !b.ctx.incognito);
   if (url) pendingLinks.push(url);
@@ -144,6 +167,7 @@ export function openExternalLink(url?: string) {
     browser = new Browser(regular);
   if (!browser) return;
   if (browser.win.isMinimized()) browser.win.restore();
+  if (tray.available && !browser.win.isVisible()) browser.win.show();
   browser.win.focus();
   if (deep.active) return;
   if (!wizard)
@@ -372,6 +396,7 @@ export async function launch() {
       ctx.network.dispose();
     }
     exiting = true;
+    tray.dispose();
     const close = async () => {
       await tidy.leave();
       await profile.flush();
@@ -382,6 +407,7 @@ export async function launch() {
   const saved = profile.settings.restore ? profile.windows : [];
   if (saved.length) for (const state of saved) new Browser(regular, state);
   else new Browser(regular);
+  syncTray();
   if (pendingLinks.length || wizard) openExternalLink();
   reviewDns();
 }
@@ -531,6 +557,55 @@ export class Browser {
     },
     new ProfileCopy(vaultPath),
   );
+  private exitAfterWake = false;
+  async trayAction(action: TrayAction) {
+    const win = this.win;
+    if (win.isDestroyed()) return;
+    if (action === "exit") {
+      if ([...contexts()].some((ctx) => ctx.downloads.summary.count)) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+        if (deep.active) {
+          this.exitAfterWake = true;
+          deep.wake();
+          return;
+        }
+        if (
+          !(await this.ask(
+            "Выход прервёт текущие загрузки. Выйти из браузера?",
+            "Выйти",
+          ))
+        )
+          return;
+      }
+      app.quit();
+      return;
+    }
+    if (
+      action === "sleep" &&
+      !deep.active &&
+      !wizard &&
+      !win.isVisible() &&
+      !this.blocked()
+    ) {
+      await this.command("deepSleep");
+      if (deep.active && !win.isDestroyed()) win.hide();
+      return;
+    }
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    if (action === "show" || wizard) return;
+    if (deep.active) {
+      if (action === "sleep") deep.wake();
+      return;
+    }
+    if (this.blocked()) return;
+    if (action === "pixel") {
+      if (!this.inPixel) this.run("switchSpace", false);
+    } else this.run(action === "sleep" ? "deepSleep" : action);
+  }
   private closeOnWake = false;
   private shellShot?: string;
   private shot?: Shot;
@@ -606,7 +681,11 @@ export class Browser {
     return false;
   }
   instant() {
-    return this.ctx.profile.settings.turboMode || this.win.isMinimized();
+    return (
+      this.ctx.profile.settings.turboMode ||
+      this.win.isMinimized() ||
+      !this.win.isVisible()
+    );
   }
   fullyFrozen() {
     return this.spaces().every((space) =>
@@ -625,6 +704,16 @@ export class Browser {
     await Promise.all(this.spaces().map((tabs) => tabs.prepare(all)));
   }
   sleepPhase(phase: Phase) {
+    if (phase === "Sleeping" || phase === "Awake") {
+      if (windows.values().next().value === this) syncTray();
+      if (this.exitAfterWake) {
+        if (phase === "Sleeping") setImmediate(() => deep.wake());
+        else {
+          this.exitAfterWake = false;
+          setImmediate(() => void this.trayAction("exit"));
+        }
+      }
+    }
     this.send("deepPhase", { phase, shot: this.shot, shell: this.shellShot });
     this.shellShot = undefined;
     this.shot = undefined;
@@ -903,6 +992,10 @@ export class Browser {
     if (!ctx.incognito && ctx.profile.welcomeStep !== null && !wizard)
       wizard = this;
     windows.add(this);
+    win.on("focus", () => {
+      if (!ctx.incognito) recent = this;
+    });
+    win.on("show", () => this.tabs.active?.translation?.poll());
     ctx.listeners.add(this.refresh);
     this.bind(w);
     w.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -1008,6 +1101,24 @@ export class Browser {
     win.on("maximize", () => this.render());
     win.on("unmaximize", () => this.render());
     win.on("close", (event) => {
+      const toTray =
+        !exiting &&
+        tray.available &&
+        !ctx.incognito &&
+        wizard !== this &&
+        ![...windows].some((b) => b !== this && b.base === ctx);
+      if (toTray && !this.inPixel && !this.confirmedClose) {
+        event.preventDefault();
+        this.tools.close();
+        vault.lock(win.id);
+        this.makeRoom();
+        this.fullscreen.stop();
+        this.tabs.active?.translation?.pause();
+        snapshot();
+        recent = this;
+        win.hide();
+        return;
+      }
       if (deep.active && !exiting) {
         event.preventDefault();
         this.closeOnWake = true;
@@ -1016,15 +1127,18 @@ export class Browser {
       }
       this.tools.close();
       const hasTransfers =
-        ((ctx.incognito ||
-          ![...windows].some((b) => b !== this && b.base === ctx)) &&
+        (!toTray &&
+          (ctx.incognito ||
+            ![...windows].some((b) => b !== this && b.base === ctx)) &&
           ctx.downloads.summary.count > 0) ||
         !!this.pixel?.ctx.downloads.summary.count;
       if (
         !exiting &&
         !this.confirmedClose &&
         (hasTransfers ||
-          this.standard.items.length + (this.pixel?.items.length ?? 0) > 1) &&
+          (!toTray &&
+            this.standard.items.length + (this.pixel?.items.length ?? 0) >
+              1)) &&
         wizard !== this
       ) {
         event.preventDefault();
@@ -1041,6 +1155,20 @@ export class Browser {
         });
         return;
       }
+      if (toTray && this.inPixel) {
+        event.preventDefault();
+        this.confirmedClose = false;
+        this.pendingDialog?.(false);
+        this.makeRoom();
+        this.fullscreen.stop();
+        this.switchSpace(false);
+        this.tabs.active?.translation?.pause();
+        vault.lock(win.id);
+        recent = this;
+        win.hide();
+        return;
+      }
+      if (recent === this) recent = undefined;
       this.pendingDialog?.(false);
       this.fullscreen.stop();
       snapshot();
@@ -1431,16 +1559,18 @@ export class Browser {
           "Сначала закройте открытые диалоги во всех окнах",
         );
       const full = s.deepSleepAll;
-      const result = await deep.enter(
-        () =>
-          this.ask(
-            full
-              ? "Усыпить все вкладки, включая исключения Smart Sleep? Видео и музыка будут приостановлены. Звонки и фоновые операции могут прерваться. Загрузки файлов продолжатся."
-              : "Вкладки с загрузками, медиапотоками, формами или другими активными задачами останутся работать. Усыпить остальные?",
-            "Продолжить",
-          ),
-        full,
-      );
+      const result = await deep.enter(() => {
+        if (!win.isVisible()) {
+          win.show();
+          win.focus();
+        }
+        return this.ask(
+          full
+            ? "Усыпить все вкладки, включая исключения Smart Sleep? Видео и музыка будут приостановлены. Звонки и фоновые операции могут прерваться. Загрузки файлов продолжатся."
+            : "Вкладки с загрузками, медиапотоками, формами или другими активными задачами останутся работать. Усыпить остальные?",
+          "Продолжить",
+        );
+      }, full);
       if (result === false)
         this.send(
           "notice",
@@ -2419,6 +2549,13 @@ export class Browser {
           refreshLists(b);
         }
         change(s, a, b);
+        if (ctx === regular && (a === "language" || a === "closeToTray")) {
+          syncTray();
+          if (s.closeToTray && !tray.available) {
+            s.closeToTray = false;
+            this.send("notice", "Системный трей недоступен");
+          }
+        }
         if (a === "historyDays" && !ctx.incognito)
           for (const scope of tidy.expire()) ctx.update(scope);
         if (a === "sleepExcept" || a === "smartSleep")

@@ -1,6 +1,6 @@
 {
   "name": "hls-browser",
-  "version": "0.1.7-alpha",
+  "version": "0.1.8-alpha",
   "private": true,
   "main": "dist/main.js",
   "scripts": {
@@ -17,7 +17,8 @@
     "bench:connect": "npm run build && node tests/connect-bench.cjs",
     "dist:win": "npm run build && node scripts/windows.mjs",
     "format": "prettier --write src ui scripts tests",
-    "installer:win": "npm run dist:win && node scripts/installer.mjs"
+    "installer:win": "npm run dist:win && node scripts/installer.mjs",
+    "test:tray": "npm run build && node tests/run-smoke.cjs --tray"
   },
   "devDependencies": {
     "@browsermt/bergamot-translator": "0.4.9",

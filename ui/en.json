@@ -1,4 +1,9 @@
 {
+  "При закрытии оставлять браузер в трее": "Keep browser in the system tray on close",
+  "Последнее обычное окно скрывается. Для полного выхода нажмите правой кнопкой на значок HLS в трее и выберите «Выйти из HLS Browser».": "The last regular window will hide. To exit, right-click the tray icon and choose Quit HLS Browser.",
+  "Выход прервёт текущие загрузки. Выйти из браузера?": "Quitting will interrupt downloads. Quit the browser?",
+  "Выйти": "Quit",
+  "Системный трей недоступен": "System tray unavailable",
   "Остановок за минуту": "Stalls per minute",
   "Ошибка прокси": "Proxy error",
   "Показать или скрыть боковую панель": "Toggle sidebar",

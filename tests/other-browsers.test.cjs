@@ -78,13 +78,18 @@ test("bookmarks keep their folders, and only sites are taken", () => {
   for (const text of ["", "[]", "{}", "null", '{"roots":5}'])
     assert.throws(() => readBookmarks(text), /format/);
   // Folders inside folders without end.
-  let deep = { type: "url", name: "x", url: "https://deep.example/" };
-  for (let i = 0; i < 5000; i++)
-    deep = { type: "folder", name: "f", children: [deep] };
-  assert.deepEqual(
-    readBookmarks(JSON.stringify({ roots: { other: deep } })),
-    [],
-  );
+  // Build the same 5,000 nested folders without depending on V8's
+  // recursion limit in JSON.stringify when preparing the fixture.
+  const leaf = JSON.stringify({
+    type: "url",
+    name: "x",
+    url: "https://deep.example/",
+  });
+  const deep =
+    '{"type":"folder","name":"f","children":['.repeat(5000) +
+    leaf +
+    "]}".repeat(5000);
+  assert.deepEqual(readBookmarks('{"roots":{"other":' + deep + "}}"), []);
 });
 
 test("installed browsers and their profiles are found", async () => {

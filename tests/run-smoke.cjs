@@ -33,6 +33,10 @@ function run(script, phases) {
     });
   }
 }
+if (process.argv.includes("--tray")) {
+  run("tests/tray.cjs", ["tray"]);
+  process.exit(0);
+}
 if (process.argv.includes("--tls")) {
   run("tests/tls-ui.cjs", ["tls"]);
   process.exit(0);
