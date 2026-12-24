@@ -276,7 +276,7 @@ export async function launch() {
       if (!b.ctx.incognito) b.send("updateStatus", state);
   });
   if (updater) {
-    await updater.clean();
+    await updater.restore();
     updater.schedule(profile.settings.checkUpdates);
   }
   installCertificatePolicy((page) => {

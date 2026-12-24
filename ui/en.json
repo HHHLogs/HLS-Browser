@@ -337,7 +337,7 @@
   "Скачать заново": "Download again",
   "Повторить установку": "Retry installation",
   "МиБ": "MiB",
-  "Проверять обновления при запуске и каждые 6 часов": "Check for updates at startup and every 6 hours",
+  "Скачивать и устанавливать обновления автоматически": "Download and install updates automatically",
   "История изменений": "Release notes",
   "Обновление": "Update",
   "Дождитесь завершения загрузок во всех окнах перед установкой.": "Wait for downloads in all windows to finish before installing.",

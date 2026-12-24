@@ -55,7 +55,7 @@ function updateRows(setting) {
   return [
     line,
     setting(
-      tr("Проверять обновления при запуске и каждые 6 часов"),
+      tr("Скачивать и устанавливать обновления автоматически"),
       "checkUpdates",
     ),
     row(button(tr("История изменений"), () => send("updateChanges"))),
