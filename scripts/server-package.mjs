@@ -1,4 +1,5 @@
-// Builds release/HLS-Site-server.zip: the download site for a Windows server.
+// Builds release/HLS-Site-server.zip: the download site for a Windows server,
+// and HLS-Site-update.zip: the same without the installer, for a server that has it.
 // Started from run.bat, the menu item about the site.
 import { createHash, verify } from "node:crypto";
 import {
@@ -39,7 +40,7 @@ import {
  * @property {string} sha256
  */
 
-export const domain = "hls.robot-qlua.net";
+export const domain = "hlsbrowser.site";
 export const setupName = "HLS-Browser-Setup-x64.exe";
 const branch = "origin/gh-pages";
 
@@ -195,7 +196,19 @@ export async function pack(root, { git, zip, publisher, log = () => {} }) {
   const file = path.join(root, "release", "HLS-Site-server.zip");
   zip(site, file);
   log("Архив готов: " + file);
-  return { file, version };
+
+  const light = path.join(root, "release", "server-update");
+  rmSync(light, { recursive: true, force: true });
+  const downloads = path.join(www, "download");
+  cpSync(site, light, {
+    recursive: true,
+    filter: (from) => from !== downloads,
+  });
+  const update = path.join(root, "release", "HLS-Site-update.zip");
+  zip(light, update);
+  rmSync(light, { recursive: true });
+  log("Малый архив готов: " + update);
+  return { file, update, version };
 }
 
 const project = path.resolve(
@@ -223,13 +236,15 @@ export const tools = {
 export async function build(root = project, given = tools) {
   const log = logger(root, "server-package");
   try {
-    const { file, version } = await pack(root, { ...given, log });
+    const { file, update, version } = await pack(root, { ...given, log });
     return (
       "Архив сайта с установщиком " +
       version +
       " собран:\n" +
       file +
-      "\nСкопируйте его на сервер, распакуйте и запустите server.bat, пункт 2."
+      "\nСкопируйте его на сервер, распакуйте и запустите server.bat, пункт 2." +
+      "\nЕсли на сервере уже стоит этот же установщик, хватит малого архива:\n" +
+      update
     );
   } catch (error) {
     log(error.stack, "ERROR");

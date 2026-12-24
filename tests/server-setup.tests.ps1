@@ -18,11 +18,15 @@ function Said($Text) { Yes (($script:Report -join "`n") -match $Text) "нет с
 function Test-Admin { $script:Admin }
 function Get-HttpsSetup { $script:Https }
 function Get-HttpsState { $script:State }
-function Restart-Https { $script:Restarts++; if ($script:RestartFails -gt 0) { $script:RestartFails--; throw 'служба не запустилась' } }
+function Restart-Https { $script:Restarts++; $script:History += @("$(Read-Text (Join-Path $script:Https.Sites 'hls.caddy'))"); if ($script:RestartFails -gt 0) { $script:RestartFails--; throw 'служба не запустилась' } }
 function Invoke-CaddyValidate($h) { $script:Validated++; $script:ValidateOk }
-function Get-HttpCode([string] $Name) { if ($script:Restarts -gt 0 -and $script:DeadAfterRestart -contains $Name) { '000' } else { '200' } }
+function Get-HttpCode([string] $Name) {
+    if ($script:Restarts -gt 0 -and $script:DeadAfterRestart -contains $Name) { return '000' }
+    # Как у настоящего Caddy: блок с redir отвечает переадресацией.
+    if ("$(Read-Text (Join-Path $script:Https.Sites 'hls.caddy'))" -match "(?m)^$([regex]::Escape($Name)) \{\n(?:\t.*\n)*?\tredir ") { '301' } else { '200' }
+}
 function Get-WebText([string] $Url) { if ($script:Online) { [IO.File]::ReadAllText((Join-Path $WwwDir 'SHA256.txt')) } else { '' } }
-function Resolve-Domain { $script:Dns }
+function Resolve-Domain([string] $Name) { if ($script:NoDns -notcontains $Name) { $script:Dns } }
 function Get-LocalIPv4 { $script:LocalIps }
 function Set-Rights { $script:Rights++ }
 function New-DesktopLink { }
@@ -49,6 +53,7 @@ function New-World([string] $Installer = 'installer one', [switch] $NoImport) {
     $script:WwwDir = Join-Path $script:Root 'www'
     $script:LogDir = Join-Path $script:Root 'logs'
     $script:Admin = $true; $script:State = 'Running'; $script:Online = $true; $script:ValidateOk = $true
+    $script:NoDns = @(); $script:History = @()
     $script:Restarts = 0; $script:RestartFails = 0; $script:Validated = 0; $script:Rights = 0
     $script:DeadAfterRestart = @(); $script:Clock = Get-Date
     $script:Dns = @('203.0.113.5'); $script:LocalIps = @('203.0.113.5')
@@ -73,6 +78,17 @@ function New-Package([string] $Installer) {
 $siteFile = { Join-Path $script:Https.Sites 'hls.caddy' }
 $config = { [IO.File]::ReadAllText($script:Https.Config) }
 
+# Сайт на прежнем адресе, как его поставила первая версия этого меню.
+$oldText = "hls.robot-qlua.net {`n`troot * `"C:/HLS-Site/www`"`n`tfile_server`n}`n"
+function Install-OldAddress {
+    $null = Invoke-Install
+    [IO.File]::WriteAllText((& $siteFile), $oldText)
+    $script:Restarts = 0; $script:History = @(); $script:Report.Clear()
+}
+# Адрес показывает страницы сам или переводит на новый.
+function Opens([string] $Text, [string] $Name) { $Text -match "(?m)^$([regex]::Escape($Name)) \{\n(?:\t.*\n)*?\tfile_server" }
+function Moves([string] $Text, [string] $Name) { $Text -match "(?m)^$([regex]::Escape($Name)) \{\n(?:\t.*\n)*?\tredir https://hlsbrowser\.site\{uri\} permanent" }
+
 function Check([string] $Name, [scriptblock] $Body) {
     try { New-World; & $Body; [Console]::WriteLine("ok - $Name") }
     catch { $script:Failed++; [Console]::WriteLine("not ok - ${Name}: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))") }
@@ -84,12 +100,103 @@ Check 'первая установка копирует сайт и подклю
     Yes (Test-Path (Join-Path $WwwDir "download\$Build\HLS-Browser-Setup-x64.exe")) 'установщик на месте'
     Yes (Test-Path (Join-Path $Root 'scripts\server-setup.ps1')) 'меню скопировано'
     $text = [IO.File]::ReadAllText((& $siteFile))
-    Yes ($text.Contains('hls.robot-qlua.net {')) 'адрес'
+    Yes (Opens $text 'hlsbrowser.site') 'адрес'
+    Yes ((Moves $text 'www.hlsbrowser.site') -and (Moves $text 'hls.robot-qlua.net')) 'остальные адреса переводят на него'
     Yes ($text.Contains('root * "' + ($WwwDir -replace '\\', '/') + '"')) 'папка сайта'
     Equal $Restarts 1 'один перезапуск'
     Yes ($Rights -gt 0) 'права выданы'
     Said 'ГОТОВО'
     Said 'invest\.example\.net, life\.example\.net'
+}
+Check 'смена адреса: прежний переводит на новый, только когда новый открылся' {
+    Install-OldAddress
+    Equal (Invoke-Install) 0 'итог'
+    Equal $Restarts 2 'перезапуски'
+    Yes ((Opens $History[0] 'hlsbrowser.site') -and (Opens $History[0] 'hls.robot-qlua.net')) 'сначала открываются оба'
+    Yes ((Opens $History[1] 'hlsbrowser.site') -and (Moves $History[1] 'hls.robot-qlua.net')) 'потом прежний переводит'
+    Yes (($Report -join ' ') -match 'Шаг 1 из 2: открываю https://hlsbrowser\.site.*Шаг 2 из 2: .*hls\.robot-qlua\.net') 'шаги названы'
+    Said 'https://www\.hlsbrowser\.site переводит'
+    Said 'https://hls\.robot-qlua\.net переводит'
+    Said 'ГОТОВО: сайт открывается по адресу https://hlsbrowser\.site'
+    Equal (Invoke-Install) 0 'повтор'
+    Equal $Restarts 2 'повтор без перезапуска'
+}
+Check 'смена адреса без сертификата: прежний работает, повтор доделывает' {
+    Install-OldAddress
+    $script:Online = $false
+    Equal (Invoke-Install) 1 'итог'
+    Yes (Opens ([IO.File]::ReadAllText((& $siteFile))) 'hls.robot-qlua.net') 'прежний открывается сам'
+    Said 'Прежний адрес https://hls\.robot-qlua\.net работает'
+    Said 'пункт 2'
+    $script:Report.Clear()
+    $null = Invoke-Check
+    Said 'https://hls\.robot-qlua\.net ещё показывает сайт сам[^|]*пункт 2'
+    $script:Online = $true
+    Equal (Invoke-Install) 0 'повтор'
+    Equal $Restarts 2 'каждый шаг сделан один раз'
+    Yes (Moves ([IO.File]::ReadAllText((& $siteFile))) 'hls.robot-qlua.net') 'прежний переводит'
+}
+Check 'про прежний адрес ничего не обещано, если он и раньше не отвечал' {
+    Install-OldAddress
+    $script:Online = $false; $script:DeadAfterRestart = @('hls.robot-qlua.net'); $script:Restarts = 1
+    Equal (Invoke-Install) 1 'итог'
+    Yes (($Report -join '') -notmatch 'Прежний адрес') 'лишнее обещание'
+}
+Check 'новый адрес ещё не виден: на сервере ничего не меняется' {
+    Install-OldAddress
+    New-Package 'installer two'
+    foreach ($name in 'hlsbrowser.site', 'www.hlsbrowser.site') {
+        $script:NoDns = @($name); $script:Report.Clear()
+        Equal (Invoke-Install) 1 "итог без $name"
+        Said ([regex]::Escape("Адрес $name пока не виден"))
+        Said 'Ничего не изменено'
+    }
+    Equal ([IO.File]::ReadAllText((& $siteFile))) $oldText 'настройка прежняя'
+    Equal ([IO.File]::ReadAllText((Join-Path $WwwDir 'index.html'))) 'page of installer one' 'страница прежняя'
+    Equal $Restarts 0 'без перезапуска'
+}
+Check 'прежний адрес замолчал после смены: настройка возвращена' {
+    Install-OldAddress
+    $script:DeadAfterRestart = @('hls.robot-qlua.net')
+    Equal (Invoke-Install) 1 'итог'
+    Equal ([IO.File]::ReadAllText((& $siteFile))) $oldText 'настройка прежняя'
+    Said 'Не отвечает: hls\.robot-qlua\.net'
+}
+Check 'проверка до смены адреса говорит, что делать' {
+    Install-OldAddress
+    Equal (Invoke-Check) 0 'итог'
+    Said 'работает по прежнему адресу https://hls\.robot-qlua\.net[^|]*пункт 2'
+    $null = Invoke-Install
+    $script:Report.Clear()
+    $null = Invoke-Check
+    Said 'https://hls\.robot-qlua\.net переводит'
+    $script:DeadAfterRestart = @('www.hlsbrowser.site'); $script:Report.Clear()
+    $null = Invoke-Check
+    Said 'https://www\.hlsbrowser\.site пока не отвечает'
+}
+Check 'малый архив обновляет страницы и оставляет установщик' {
+    $null = Invoke-Install
+    Remove-Item -Recurse (Join-Path $PackageDir 'www\download')
+    [IO.File]::WriteAllText((Join-Path $PackageDir 'www\index.html'), 'new page')
+    Equal (Invoke-Install) 0 'итог'
+    Equal ([IO.File]::ReadAllText((Join-Path $WwwDir 'index.html'))) 'new page' 'страница'
+    Yes (Test-Release (Get-Release $WwwDir)) 'установщик на месте'
+}
+Check 'малый архив без подходящего установщика на сервере не ставится' {
+    Remove-Item -Recurse (Join-Path $PackageDir 'www\download')
+    Equal (Invoke-Install) 1 'сайта ещё нет'
+    Yes (-not (Test-Path $WwwDir)) 'ничего не скопировано'
+    New-World
+    $null = Invoke-Install
+    New-Package 'installer two'
+    Remove-Item -Recurse (Join-Path $PackageDir 'www\download')
+    Equal (Invoke-Install) 1 'на сервере другая версия'
+    Equal ([IO.File]::ReadAllText((Join-Path $WwwDir 'index.html'))) 'page of installer one' 'страница прежняя'
+    Said 'HLS-Site-server\.zip'
+    $script:PackageDir = Join-Path $temp 'package-installer-one'
+    Remove-Item -Recurse (Join-Path $PackageDir 'www\download')
+    [IO.File]::AppendAllText((Get-Release $WwwDir).File, 'x')
+    Equal (Invoke-Install) 1 'установщик на сервере повреждён'
 }
 Check 'обновление не прерывает другие сайты и убирает старый установщик' {
     $null = Invoke-Install
@@ -191,13 +298,14 @@ Check 'нет общего HTTPS: сказано, что сделать' {
 Check 'адрес указывает на другой компьютер' {
     $script:Dns = @('198.51.100.7')
     Equal (Invoke-Install) 1 'итог'
+    Yes (-not (Test-Path $WwwDir)) 'ничего не скопировано'
     Equal $Restarts 0 'без перезапуска'
     Said 'запись A'
 }
 Check 'у адреса нет записи' {
     $script:Dns = @()
     Equal (Invoke-Install) 1 'итог'
-    Said 'не находится'
+    Said 'пока не виден'
 }
 Check 'сервер знает только внутренний адрес' {
     $script:LocalIps = @('10.0.0.4')
@@ -239,9 +347,10 @@ Check 'проверка ничего не меняет' {
 }
 Check 'ошибки Caddy показаны без лишнего' {
     [IO.File]::WriteAllLines($Https.Log, @(
-        '{"level":"error","msg":"hls.robot-qlua.net timeout"}', '{"level":"info","msg":"other"}', '{"level":"error","msg":"life.example.net bad"}'))
+        '{"level":"error","msg":"hls.robot-qlua.net timeout"}', '{"level":"warn","msg":"www.hlsbrowser.site slow"}', '{"level":"info","msg":"other"}', '{"level":"error","msg":"life.example.net bad"}'))
     Equal (Invoke-Errors) 0 'итог'
     Said 'hls\.robot-qlua\.net timeout'
+    Said 'www\.hlsbrowser\.site slow'
     Yes (($Report -join '') -notmatch 'other|life') 'чужие строки не показаны'
 }
 Check 'отчёт и журнал записаны' {
@@ -269,7 +378,7 @@ Check 'буфер обмена занят: отчёт всё равно сохр
     Yes (Test-Path (Join-Path $PackageDir 'logs\report-check.txt')) 'отчёт в файле'
 }
 Check 'неожиданная ошибка попадает в отчёт' {
-    function Test-DomainPointsHere { throw 'что-то сломалось' }
+    function Connect-Site { throw 'что-то сломалось' }
     Equal (Invoke-Action 'install') 1 'итог'
     Said 'что-то сломалось'
     $log = Get-ChildItem $LogDir -Filter 'site-*.log'

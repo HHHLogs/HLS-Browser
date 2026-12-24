@@ -190,6 +190,47 @@ test("the page names the publisher Windows will show", async (t) => {
   assert.doesNotMatch(page(), /нет цифровой подписи|{{|<!--/);
   assert.ok(page().includes("Рога &amp; &lt;Копыта&gt;"));
 });
+test("a small archive goes along, without the installer", async (t) => {
+  const { pack } = await load();
+  const { root, tools, data } = project(t);
+  const contents = {};
+  tools.zip = (from, to) => {
+    contents[to] = fs.readdirSync(from, { recursive: true }).map(String);
+    fs.writeFileSync(to, "");
+  };
+  const { file, update } = await pack(root, tools);
+  assert.equal(update, join(root, "release", "HLS-Site-update.zip"));
+  const setup = join(
+    "www/download",
+    sha(data).slice(0, 12),
+    "HLS-Browser-Setup-x64.exe",
+  );
+  assert.ok(contents[file].includes(setup));
+  assert.deepEqual(
+    contents[file].filter((name) => !contents[update].includes(name)).sort(),
+    [join("www/download"), join(setup, ".."), setup],
+    "only the installer is missing",
+  );
+  assert.deepEqual(
+    contents[update].filter((name) => !contents[file].includes(name)),
+    [],
+  );
+  assert.ok(!fs.existsSync(join(root, "release/server-update")));
+});
+test("the pages, the menu and the helper name one address", async (t) => {
+  const { pack, domain } = await load();
+  const { root, tools } = project(t);
+  await pack(root, tools);
+  const read = (name) =>
+    fs.readFileSync(join(root, "release/server-site", name), "utf8");
+  assert.equal(domain, "hlsbrowser.site");
+  assert.ok(read("www/index.html").includes(`href="https://${domain}/"`));
+  assert.ok(read("scripts/server-setup.ps1").includes(`$Domain = '${domain}'`));
+  for (const name of ["www/index.html", "server.bat"])
+    assert.doesNotMatch(read(name), /robot-qlua/, name);
+  for (const name of ["server.bat", "Как установить.txt"])
+    assert.ok(read(name).includes("https://" + domain), name);
+});
 test("a new installer without a signature is not offered", async (t) => {
   const { pack } = await load();
   const { root, tools } = project(t);
@@ -243,6 +284,7 @@ test("the menu gets a readable answer and a log is written", async (t) => {
   const { root, tools } = project(t);
   const answer = await build(root, tools);
   assert.match(answer, /HLS-Site-server\.zip/);
+  assert.match(answer, /HLS-Site-update\.zip/);
   assert.match(answer, /0\.1\.6 Alpha/);
   const [log] = fs.readdirSync(join(root, "release/logs"));
   assert.match(log, /^server-package-\d{4}-\d\d-\d\d\.log$/);

@@ -17,7 +17,10 @@ param([string] $Action)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$Domain = 'hls.robot-qlua.net'
+$Domain = 'hlsbrowser.site'
+# Эти адреса переводят посетителя на $Domain. Второй - тот, по которому сайт открылся сначала.
+$WwwDomain = "www.$Domain"
+$OldDomain = 'hls.robot-qlua.net'
 $HttpsService = 'InvestPortfolio-HTTPS'
 $SiteFileName = 'hls.caddy'
 $SetupName = 'HLS-Browser-Setup-x64.exe'
@@ -78,10 +81,10 @@ function Invoke-Curl([string] $Name, [string[]] $Arguments) {
 function Get-HttpCode([string] $Name) { return "$(Invoke-Curl $Name @('-o', 'NUL', '-w', '%{http_code}', "https://$Name/"))".Trim() }
 function Get-WebText([string] $Url) { return "$(Invoke-Curl ([Uri]$Url).Host @('-f', $Url))" }
 
-function Resolve-Domain {
+function Resolve-Domain([string] $Name) {
     try { Clear-DnsClientCache } catch { }
     $ips = foreach ($server in '8.8.8.8', '1.1.1.1') {
-        try { Resolve-DnsName -Name $Domain -Type A -DnsOnly -Server $server -ErrorAction Stop | Where-Object { $_.Type -eq 'A' } | ForEach-Object { $_.IPAddress } } catch { }
+        try { Resolve-DnsName -Name $Name -Type A -DnsOnly -Server $server -ErrorAction Stop | Where-Object { $_.Type -eq 'A' } | ForEach-Object { $_.IPAddress } } catch { }
     }
     return @($ips | Select-Object -Unique)
 }
@@ -166,12 +169,26 @@ function ConvertFrom-ServicePath([string] $Path) {
 function Write-Text([string] $Path, [string] $Text) { [IO.File]::WriteAllText($Path, ($Text -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding $false)) }
 function Read-Text([string] $Path) { if (Test-Path $Path) { return [IO.File]::ReadAllText($Path) } else { return $null } }
 
-function New-SiteText {
+# Адрес, который только переводит на основной.
+function New-RedirectText([string] $Name) {
+    return (@"
+$Name {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	redir https://$Domain{uri} permanent
+}
+
+"@) -replace "`r`n", "`n"
+}
+
+# Адрес, который показывает сайт.
+function New-PagesText([string] $Name) {
     $www = $WwwDir -replace '\\', '/'
     return (@"
-# Сайт загрузки HLS Browser. Создан его меню server.bat (пункт 2).
-# Сертификат Let's Encrypt Caddy получает и продлевает сам, как и для InvestPortfolio.
-$Domain {
+$Name {
 	tls {
 		issuer acme {
 			disable_http_challenge
@@ -203,13 +220,27 @@ $Domain {
 "@) -replace "`r`n", "`n"
 }
 
+# Файл сайта для Caddy. $Open - адреса, которые показывают сайт, остальные переводят на $Domain.
+# У каждого адреса свой блок: так его находит и Get-SiteNames.
+function New-SiteText([string[]] $Open = @($Domain)) {
+    $blocks = foreach ($name in $Domain, $WwwDomain, $OldDomain) {
+        if ($name -in $Open) { New-PagesText $name } else { New-RedirectText $name }
+    }
+    return "# Сайт загрузки HLS Browser. Создан его меню server.bat (пункт 2).`n" +
+        "# Сертификаты Let's Encrypt Caddy получает и продлевает сам, как и для InvestPortfolio.`n" + ($blocks -join "`n")
+}
+
 function Get-ImportLine($h) { return 'import ' + ((Join-Path $h.Sites '*.caddy') -replace '\\', '/') }
 function Test-ImportLine($h) { return [bool]("$(Read-Text $h.Config)" -split "`r?`n" | Where-Object { $_.Trim() -ieq (Get-ImportLine $h) }) }
+
+function Get-SiteNames([string] $Text) {
+    return @([regex]::Matches($Text, '(?m)^([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\s*\{') | ForEach-Object { $_.Groups[1].Value })
+}
 
 # Остальные сайты этого Caddy: их перезапуск не должен сломать.
 function Get-Neighbours($h) {
     $files = @($h.Config) + @(Get-ChildItem $h.Sites -Filter '*.caddy' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $SiteFileName } | ForEach-Object { $_.FullName })
-    return @($files | ForEach-Object { [regex]::Matches("$(Read-Text $_)", '(?m)^([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\s*\{') } | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    return @($files | ForEach-Object { Get-SiteNames "$(Read-Text $_)" } | Select-Object -Unique)
 }
 
 # Перезапускает службу и ждёт, пока ответят все сайты, которые отвечали до этого.
@@ -231,7 +262,10 @@ function Set-CaddySite($h, $Text) {
     $siteFile = Join-Path $h.Sites $SiteFileName
     $oldConfig = Read-Text $h.Config
     $oldSite = Read-Text $siteFile
-    $alive = @(Get-Neighbours $h | Where-Object { (Get-HttpCode $_) -notin '', '000' })
+    # Не должны замолчать соседние сайты и те свои адреса, которые остаются.
+    $new = Get-SiteNames "$Text"
+    $names = @(Get-Neighbours $h) + @(Get-SiteNames "$oldSite" | Where-Object { $_ -in $new })
+    $alive = @($names | Where-Object { (Get-HttpCode $_) -notin '', '000' })
     Copy-Item -Force $h.Config "$($h.Config).before-hls"
     $restore = {
         Write-Text $h.Config $oldConfig
@@ -251,7 +285,7 @@ function Set-CaddySite($h, $Text) {
     }
     Say 'Настройка Caddy проверена. Перезапускаю HTTPS, это несколько секунд.'
     if (Restart-AndCheck $alive) {
-        if ($alive.Count -gt 0) { Say "Другие сайты отвечают как раньше: $($alive -join ', ')." }
+        if ($alive.Count -gt 0) { Say "Отвечают как раньше: $($alive -join ', ')." }
         return $true
     }
     & $restore
@@ -287,11 +321,19 @@ function Copy-Site {
     $r = Get-Release $source
     if (-not $r -or -not (Test-Path (Join-Path $source 'index.html'))) {
         Say 'Рядом с этим меню нет файлов сайта.'
-        Say 'Что делать: щёлкните по архиву HLS-Site-server.zip правой кнопкой, выберите «Извлечь все»'
+        Say 'Что делать: щёлкните по архиву сайта правой кнопкой, выберите «Извлечь все»'
         Say 'и запустите server.bat из распакованной папки.'
         return $false
     }
-    if (-not (Test-Release $r)) {
+    # Малый архив HLS-Site-update.zip - без установщика: он уже должен стоять на сервере.
+    if (-not (Test-Path $r.File)) {
+        $installed = Get-Release $WwwDir
+        if (-not $installed -or $installed.Sha -ne $r.Sha -or -not (Test-Release $installed)) {
+            Say 'В этом архиве нет установщика, и на сервере такого же нет. Сайт не изменён.'
+            Say 'Что делать: возьмите полный архив HLS-Site-server.zip.'
+            return $false
+        }
+    } elseif (-not (Test-Release $r)) {
         Say 'Установщик в архиве повреждён: контрольная сумма не совпала. Сайт не изменён.'
         Say 'Что делать: скопируйте архив HLS-Site-server.zip на сервер ещё раз и распакуйте заново.'
         return $false
@@ -322,24 +364,31 @@ function Copy-Site {
     return $true
 }
 
-function Test-DomainPointsHere {
-    $ips = @(Resolve-Domain)
+function Test-PointsHere([string] $Name) {
+    $ips = @(Resolve-Domain $Name)
     $local = @(Get-LocalIPv4)
     $public = @($local | Where-Object { $_ -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)' })
     if ($ips.Count -eq 0) {
-        Say "Адрес $Domain не находится в интернете: у него нет записи A."
-        Say "Что делать: у регистратора домена создайте запись A для $Domain с адресом этого сервера."
+        Say "Адрес $Name пока не виден в интернете."
+        Say 'Если домен куплен недавно, это обычное дело: он появляется через несколько часов, иногда через сутки.'
+        Say 'Что делать: повторите пункт 2 позже. Если адреса нет и через сутки, проверьте у регистратора, что'
+        Say "домен оплачен и подтверждён, а запись A для $Name ведёт на этот сервер."
         return $false
     }
-    if (@($ips | Where-Object { $_ -in $local }).Count -gt 0) { Say "Адрес $Domain указывает на этот сервер ($($ips -join ', '))."; return $true }
+    if (@($ips | Where-Object { $_ -in $local }).Count -gt 0) { Say "Адрес $Name указывает на этот сервер ($($ips -join ', '))."; return $true }
     if ($public.Count -eq 0) {
-        Say "Адрес $Domain указывает на $($ips -join ', '). У сервера виден только внутренний адрес"
+        Say "Адрес $Name указывает на $($ips -join ', '). У сервера виден только внутренний адрес"
         Say "($($local -join ', ')), сверить не с чем. Считаю, что это он и есть."
         return $true
     }
-    Say "Адрес $Domain указывает на $($ips -join ', '), а у этого сервера адрес $($public -join ', ')."
+    Say "Адрес $Name указывает на $($ips -join ', '), а у этого сервера адрес $($public -join ', ')."
     Say 'Что делать: у регистратора домена поправьте запись A, подождите до пары часов и повторите пункт 2.'
     return $false
+}
+
+function Test-DomainPointsHere {
+    foreach ($name in $Domain, $WwwDomain) { if (-not (Test-PointsHere $name)) { return $false } }
+    return $true
 }
 
 function Connect-Site {
@@ -349,23 +398,49 @@ function Connect-Site {
         Say 'Что делать: в меню «InvestPortfolio - сервер» выберите пункт 4, потом снова пункт 2 здесь.'
         return $false
     }
-    $text = New-SiteText
-    if ((Read-Text (Join-Path $h.Sites $SiteFileName)) -ceq $text -and (Test-ImportLine $h) -and (Get-HttpsState) -eq 'Running') {
-        Say 'Сайт уже подключён к HTTPS, перезапуск не нужен.'
-    } elseif (-not (Set-CaddySite $h $text)) { return $false }
+    $siteFile = Join-Path $h.Sites $SiteFileName
+    $steps = @(New-SiteText)
+    # Прежний адрес сам показывал сайт. Сначала открываются оба, и только когда новый заработал,
+    # прежний начинает на него переводить: посетители не попадут на неготовый адрес.
+    $now = Read-Text $siteFile
+    $moving = $now -and -not $now.Contains((New-RedirectText $OldDomain))
+    if ($moving) { $steps = @(New-SiteText $Domain, $OldDomain) + $steps }
+    foreach ($text in $steps) {
+        if ($moving -and $text -ceq $steps[0]) { Say "Шаг 1 из 2: открываю https://$Domain рядом с прежним адресом." }
+        elseif ($moving) { Say "Шаг 2 из 2: новый адрес работает, перевожу на него https://$OldDomain." }
+        if ((Read-Text $siteFile) -ceq $text -and (Test-ImportLine $h) -and (Get-HttpsState) -eq 'Running') {
+            Say 'Эта настройка Caddy уже действует, перезапуск не нужен.'
+        } elseif (-not (Set-CaddySite $h $text)) { return $false }
+        if (-not (Wait-SiteOnline)) {
+            if ($moving -and (Get-HttpCode $OldDomain) -eq '200') { Say "Прежний адрес https://$OldDomain работает как раньше." }
+            return $false
+        }
+    }
+    return $true
+}
 
+function Wait-SiteOnline {
     Say "Проверяю https://$Domain. В первый раз Caddy получает сертификат, это до двух минут."
     $deadline = (Get-Now).AddSeconds(150)
     while (-not (Test-SiteOnline)) {
         if ((Get-Now) -gt $deadline) {
-            Say "Сайт пока не открылся: сертификат ещё не выдан."
-            Say 'Caddy продолжает пробовать сам. Через 10 минут выберите пункт 1. Если сайт так и не'
-            Say 'открывается, выберите пункт 4 и покажите отчёт разработчику.'
+            Say 'Сайт пока не открылся: сертификат ещё не выдан. Caddy продолжает пробовать сам.'
+            Say 'Что делать: через 10 минут снова выберите пункт 2, он доделает остальное. Если не поможет,'
+            Say 'выберите пункт 4 и покажите отчёт разработчику.'
             return $false
         }
         Wait-Seconds 3
     }
     return $true
+}
+
+function Show-Redirects {
+    foreach ($name in $WwwDomain, $OldDomain) {
+        $code = Get-HttpCode $name
+        if ($code -eq '301') { Say "https://$name переводит на https://$Domain." }
+        elseif ($code -eq '200') { Say "https://$name ещё показывает сайт сам. Перевод на https://$Domain доделает пункт 2." }
+        else { Say "https://$name пока не отвечает: Caddy ещё получает для него сертификат. Проверьте через 10 минут, пункт 1." }
+    }
 }
 
 # =============================================================================
@@ -388,7 +463,11 @@ function Invoke-Check {
     else {
         Say "Служба HTTPS $(if ((Get-HttpsState) -eq 'Running') { 'работает' } else { 'остановлена' }): $($h.Config)"
         foreach ($name in Get-Neighbours $h) { Say "    $name отвечает: $(if ((Get-HttpCode $name) -in '', '000') { 'нет' } else { 'да' })" }
-        if (Test-Path (Join-Path $h.Sites $SiteFileName)) { Say "Сайт подключён. https://$Domain открывается: $(if (Test-SiteOnline) { 'да' } else { 'нет' })." }
+        $names = Get-SiteNames "$(Read-Text (Join-Path $h.Sites $SiteFileName))"
+        if ($Domain -in $names) {
+            Say "Сайт подключён. https://$Domain открывается: $(if (Test-SiteOnline) { 'да' } else { 'нет' })."
+            Show-Redirects
+        } elseif ($names) { Say "Сайт работает по прежнему адресу https://$OldDomain. На https://$Domain его переведёт пункт 2." }
         else { Say 'Сайт к HTTPS не подключён, это пункт 2.' }
     }
     $null = Test-DomainPointsHere
@@ -398,10 +477,12 @@ function Invoke-Check {
 
 function Invoke-Install {
     if (-not (Test-Rights)) { return 1 }
+    # Сначала адрес: пока он не готов, на сервере ничего не меняется.
+    if (-not (Test-DomainPointsHere)) { Say 'Ничего не изменено, всё работает как раньше.'; return 1 }
     if ($PackageDir -ieq $Root) { Say 'Это меню уже установленного сайта: файлы не меняю, проверяю подключение.' }
     elseif (-not (Copy-Site)) { return 1 }
-    if (-not (Test-DomainPointsHere)) { return 1 }
     if (-not (Connect-Site)) { return 1 }
+    Show-Redirects
     Say "ГОТОВО: сайт открывается по адресу https://$Domain"
     Say 'Проверьте его с телефона. Распакованную папку архива можно удалить.'
     return 0
@@ -410,17 +491,19 @@ function Invoke-Install {
 function Invoke-Remove {
     if (-not (Test-Rights)) { return 1 }
     $h = Get-HttpsSetup
-    if (-not $h -or -not (Test-Path (Join-Path $h.Sites $SiteFileName))) { Say 'Сайт и так не подключён к интернету.'; return 0 }
+    $names = if ($h) { Get-SiteNames "$(Read-Text (Join-Path $h.Sites $SiteFileName))" }
+    if (-not $names) { Say 'Сайт и так не подключён к интернету.'; return 0 }
     if (-not (Set-CaddySite $h $null)) { return 1 }
-    Say "ГОТОВО: https://$Domain больше не открывается. Файлы остались в $Root. Вернуть сайт - пункт 2."
+    Say "ГОТОВО: сайт больше не открывается ($($names -join ', ')). Файлы остались в $Root. Вернуть сайт - пункт 2."
     return 0
 }
 
 function Invoke-Errors {
     $h = Get-HttpsSetup
     $lines = @()
+    $ours = ($Domain, $OldDomain | ForEach-Object { [regex]::Escape($_) }) -join '|'   # www входит в $Domain
     if ($h -and (Test-Path $h.Log)) {
-        $lines = @(Get-Content $h.Log -Tail 2000 -Encoding UTF8 | Where-Object { $_ -match '"level":"(error|warn)"' -and $_ -match [regex]::Escape($Domain) } | Select-Object -Last 8)
+        $lines = @(Get-Content $h.Log -Tail 2000 -Encoding UTF8 | Where-Object { $_ -match '"level":"(error|warn)"' -and $_ -match $ours } | Select-Object -Last 8)
     }
     if ($lines.Count -eq 0) { Say 'Ошибок сайта в журнале Caddy нет.' }
     else { Say 'Последние ошибки сайта в журнале Caddy:'; foreach ($line in $lines) { Say "    $line" } }
