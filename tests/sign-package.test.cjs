@@ -18,6 +18,7 @@ function project(t) {
   fs.mkdirSync(join(program, "resources/dist"), { recursive: true });
   fs.writeFileSync(join(program, "HLS Browser.exe"), "program");
   fs.writeFileSync(join(program, "resources/dist/a.js"), "1");
+  fs.writeFileSync(join(program, "resources/app.asar"), "code");
   fs.mkdirSync(join(dir, "ui/generated"), { recursive: true });
   fs.writeFileSync(join(dir, "ui/generated/app.ico"), "icon");
   fs.writeFileSync(join(dir, "package.json"), '{"version":"0.1.7-alpha"}');
@@ -54,6 +55,7 @@ test("the archive has everything to sign and to build the installer", async (t) 
     "kit.json",
     "nsis/makensis.exe",
     "release/HLS Browser-win32-x64/HLS Browser.exe",
+    "release/HLS Browser-win32-x64/resources/app.asar",
     "release/HLS Browser-win32-x64/resources/dist/a.js",
     "release/uninstall-files.nsh",
     "scripts/installer.nsi",
@@ -62,8 +64,11 @@ test("the archive has everything to sign and to build the installer", async (t) 
     "ui/generated/app.ico",
     "Как подписать.txt",
   ]);
+  const { buildId } = await load();
+  assert.match(buildId(dir), /^[0-9a-f]{12}$/);
   assert.deepEqual(JSON.parse(packed["kit.json"]), {
     version: "0.1.7-alpha",
+    build: buildId(dir),
     returnTo: join(dir, "release"),
   });
   assert.ok(
@@ -72,6 +77,17 @@ test("the archive has everything to sign and to build the installer", async (t) 
   assert.doesNotMatch(packed["Как подписать.txt"].toString(), /{{/);
   // A second copy of the program would take half a gigabyte for nothing.
   assert.ok(!fs.existsSync(join(dir, "release/sign")));
+});
+test("every build has its own mark, signing does not change it", async (t) => {
+  const { buildId } = await load();
+  const { dir, program } = project(t);
+  const before = buildId(dir);
+  fs.appendFileSync(join(program, "HLS Browser.exe"), " signed");
+  assert.equal(buildId(dir), before);
+  fs.appendFileSync(join(program, "resources/app.asar"), " changed");
+  assert.notEqual(buildId(dir), before);
+  fs.rmSync(program, { recursive: true });
+  assert.equal(buildId(dir), null);
 });
 test("Windows can read the files of the archive", async (t) => {
   const { pack } = await load();
@@ -129,6 +145,7 @@ test("the uninstaller removes files first, then folders from the inside", async 
   const { program } = project(t);
   assert.deepEqual((await uninstallList(program)).split("\n"), [
     'Delete "$INSTDIR\\resources\\dist\\a.js"',
+    'Delete "$INSTDIR\\resources\\app.asar"',
     'Delete "$INSTDIR\\HLS Browser.exe"',
     'RMDir "$INSTDIR\\resources\\dist"',
     'RMDir "$INSTDIR\\resources"',

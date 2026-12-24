@@ -2,6 +2,7 @@
 // certificate needs. The program must be signed before it goes into the
 // installer, so the installer itself is built there as well.
 // Started from run.bat, the menu item about signing.
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -25,6 +26,18 @@ import { uninstallList } from "./uninstall-list.mjs";
 
 const program = "release/HLS Browser-win32-x64";
 const help = "Как подписать.txt";
+
+/**
+ * The mark of the built program. The installer carries it, so that a release
+ * never gets an installer of an earlier build. The signature does not change it.
+ * @param {string} root @returns {string|null} null when nothing is built
+ */
+export function buildId(root) {
+  const code = path.join(root, program, "resources", "app.asar");
+  if (!existsSync(code)) return null;
+  const hash = createHash("sha256").update(readFileSync(code));
+  return hash.digest("hex").slice(0, 12);
+}
 
 /** @param {string} root @param {Tools} tools @returns {Promise<{file: string, version: string}>} */
 export async function pack(root, { zip, nsisFolders, log = () => {} }) {
@@ -60,7 +73,7 @@ export async function pack(root, { zip, nsisFolders, log = () => {} }) {
     );
     writeFileSync(
       path.join(kit, "kit.json"),
-      JSON.stringify({ version, returnTo }),
+      JSON.stringify({ version, build: buildId(root), returnTo }),
     );
     for (const [from, to] of [
       ["deploy/sign/sign.bat", "sign.bat"],

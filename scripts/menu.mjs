@@ -171,22 +171,39 @@ export const items = {
     title: "Собрать архив для подписи на другом компьютере",
     run: () => archive("./sign-package.mjs"),
   },
+  10: {
+    title: "Выпустить новую версию: сборка, подпись, публикация на GitHub",
+    async run({ ask, print }) {
+      const wizard = await import("./release-wizard.mjs");
+      const outside = wizard.office({
+        ask: (question) => ask("\n  " + question),
+        say: (line) => print("  " + line),
+        build: () => items[4].run(),
+      });
+      try {
+        return await wizard.build(outside);
+      } catch (error) {
+        throw new Failure(error.message);
+      }
+    },
+  },
 };
 export async function menu(ask, print = console.log) {
+  const last = Object.keys(items).at(-1);
   for (;;) {
     print("\n  HLS Browser\n");
     for (const [key, item] of Object.entries(items))
       print("  " + key + ". " + item.title);
     print("  0. Выход\n");
-    const answer = (await ask("Введите цифру и нажмите Enter: "))?.trim();
+    const answer = (await ask("Введите номер и нажмите Enter: "))?.trim();
     if (answer === undefined || answer === "0") return;
     const item = Object.hasOwn(items, answer) ? items[answer] : undefined;
     if (!item) {
-      print("\nТакого пункта нет. Введите цифру от 0 до 9.");
+      print("\nТакого пункта нет. Введите номер от 0 до " + last + ".");
       continue;
     }
     try {
-      print("\nГОТОВО. " + (await item.run()));
+      print("\nГОТОВО. " + (await item.run({ ask, print })));
     } catch (error) {
       print(
         "\nНЕ ПОЛУЧИЛОСЬ. " +

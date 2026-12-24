@@ -44,6 +44,31 @@ test("a wrong key, a failure and an ended input are survived", async () => {
   await play([undefined]);
   await play(["1", undefined], ok);
 });
+test("an item can ask the owner and print on its way", async () => {
+  const talk = {
+    1: {
+      title: "Разговор",
+      async run({ ask, print }) {
+        print("Вопрос будет один");
+        return "Ответ: " + (await ask("Да или нет? "));
+      },
+    },
+  };
+  const text = await play(["1", "да", "", "0"], talk);
+  assert.match(text, /Вопрос будет один[^]*ГОТОВО\. Ответ: да/);
+});
+test("the release is one item of the menu", async () => {
+  const { items, menu } = await import("../scripts/menu.mjs");
+  assert.match(items[10].title, /Выпустить/);
+  const lines = [];
+  const answers = ["11", "0"];
+  await menu(
+    async () => answers.shift(),
+    (line) => lines.push(line),
+  );
+  assert.match(lines.join("\n"), / {2}10\. Выпустить/);
+  assert.match(lines.join("\n"), /от 0 до 10/);
+});
 test("run.bat is readable by cmd.exe", () => {
   const raw = readFileSync(join(__dirname, "../run.bat"));
   assert.ok(raw.every((byte) => byte < 128));

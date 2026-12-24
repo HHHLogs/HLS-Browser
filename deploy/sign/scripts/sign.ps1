@@ -41,7 +41,8 @@ function Invoke-MakeNsis {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & (Join-Path $KitDir 'nsis\makensis.exe') '/V2' "/DHLSVERSION=$((Get-Kit).version)" (Join-Path $KitDir 'scripts\installer.nsi') 2>&1 | ForEach-Object { "$_" }
+        $kit = Get-Kit
+        $out = & (Join-Path $KitDir 'nsis\makensis.exe') '/V2' "/DHLSVERSION=$($kit.version)" "/DHLSBUILD=$($kit.build)" (Join-Path $KitDir 'scripts\installer.nsi') 2>&1 | ForEach-Object { "$_" }
     } finally { $ErrorActionPreference = $saved }
     if ($LASTEXITCODE -ne 0) { return "код ${LASTEXITCODE}: $($out -join ' / ')" }
 }
