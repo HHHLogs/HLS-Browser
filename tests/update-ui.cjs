@@ -2,7 +2,7 @@
 const { app, BrowserWindow } = require("electron");
 const { generateKeyPairSync, createHash, sign } = require("node:crypto");
 const { join } = require("node:path");
-const { readFileSync } = require("node:fs");
+const { readFileSync, rmSync } = require("node:fs");
 const { setTimeout: pause } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 const { Updates } = require("../dist/updates");
@@ -39,6 +39,9 @@ host.startInstaller = async (path) => {
   launches++;
   throw Error("simulated Windows launch failure");
 };
+// The second phase starts without the update downloaded by the first one.
+if (phase === "updateRestart")
+  rmSync(join(root, "updates"), { recursive: true, force: true });
 require("../dist/main");
 async function run() {
   async function wait(label, test) {
@@ -77,6 +80,17 @@ async function run() {
     await click(".update-row button");
     await ready("manual update notifies", '!$("#update-badge").hidden');
     assert.equal(requests, 1);
+    await ready(
+      "nothing is downloaded without a click",
+      '$(".update-row")?.textContent.includes("Download")',
+    );
+    await click(".update-row button");
+    await ready(
+      "explicit download then install option",
+      '$(".update-row")?.textContent.includes("Install")',
+    );
+    assert.equal(requests, 2);
+    assert.equal(launches, 0);
     return;
   }
   await ready(
@@ -85,14 +99,15 @@ async function run() {
   );
   await click("[data-move=skip]");
   await ready(
-    "update badge on startup",
-    '!$("#update-badge").hidden && $("#update-badge").ariaLabel.includes("0.1.2-alpha")',
+    "the update downloads itself on startup",
+    '!$("#update-badge").hidden && $("#update-badge").ariaLabel.includes("0.1.2-alpha") && $("#update-badge").textContent.includes("Установить")',
   );
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
+  assert.equal(launches, 0);
   await click("#update-badge");
   await ready(
     "badge opens about section",
-    '$(".update-row")?.textContent.includes("Скачать") && $(".update-row").getBoundingClientRect().bottom<=innerHeight',
+    '$(".update-row")?.textContent.includes("Установить") && $(".update-row").getBoundingClientRect().bottom<=innerHeight',
   );
   await click("#setting-checkUpdates");
   await ready("disable automatic checks", "!state.settings.checkUpdates");
@@ -120,13 +135,6 @@ async function run() {
     "window",
     '!state.incognito && !$("#update-badge").hidden',
   );
-  await click(".update-row button");
-  await ready(
-    "explicit download then install option",
-    '$(".update-row")?.textContent.includes("Установить")',
-  );
-  assert.equal(requests, 2);
-  assert.equal(launches, 0);
   await wait("second window sees completed download", () =>
     regular.webContents.executeJavaScript('state.update.phase==="ready"'),
   );

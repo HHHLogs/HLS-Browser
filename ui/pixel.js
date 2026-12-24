@@ -242,35 +242,6 @@ function pixelOptions() {
     return row(el("span", tr(title)), input);
   });
 }
-function editGroup(tab) {
-  const d = el("dialog"),
-    form = el("form"),
-    input = el("input");
-  input.value = tab.group;
-  input.maxLength = 24;
-  input.placeholder = tr("Без группы");
-
-  const label = el("label", tr("Группа"));
-  label.append(input);
-  const cancel = button(tr("Отмена"), () => d.close());
-  cancel.type = "button";
-  const ok = button(tr("Сохранить"), null, "primary");
-  nameOptions(input, [
-    ...new Set(state.tabs.map((t) => t.group).filter(Boolean)),
-  ]);
-  form.append(label, cancel, ok);
-  d.append(form);
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    send("group", tab.id, input.value);
-    d.close();
-  };
-  d.onclose = () => d.remove();
-  document.body.append(d);
-  d.showModal();
-  input.select();
-}
-
 // Matrix, orbit and button particles have independent lifetimes but share
 // one frame callback. No animation loop survives a hidden window or Turbo.
 class PixelEffects {

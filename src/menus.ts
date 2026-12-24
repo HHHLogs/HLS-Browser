@@ -3,11 +3,13 @@ import type { Tabs } from "./tabs";
 import type { Context } from "./sessions";
 import { web } from "./navigation";
 import { exemptions, permissions } from "./permissions";
+import type { FolderTalk } from "./folder-desk";
 import type { MenuItem } from "./menu";
 
 type Host = {
   readonly menus: { open(items: MenuItem[]): void };
   tabs: Tabs;
+  readonly folderDesk: Pick<FolderTalk<Tabs["items"][number]>, "choices">;
   readonly ctx: Context;
   readonly inPixel: boolean;
   readonly tr: (s: string) => string;
@@ -64,6 +66,7 @@ export class BrowserMenus {
       ["new", "Новая вкладка", "Ctrl+T"],
       ...(!this.host.inPixel ? [["window", "Новое окно", "Ctrl+N"]] : []),
       ["private", "Приватное окно", "Ctrl+Shift+N"],
+      ["groupNew", "Новая папка для вкладок", ""],
       ["reopen", "Открыть закрытую вкладку", "Ctrl+Shift+T"],
       ...(this.host.tabs.recentlyClosed().length
         ? [["recent", "Недавно закрытые", ""]]
@@ -256,29 +259,9 @@ export class BrowserMenus {
         click: () => this.host.run("mute", tab.id),
       },
       {
-        label: this.host.tr("Группа"),
-        submenu: [...new Set(x.items.map((i) => i.group).filter(Boolean))]
-          .map((group) => ({
-            label: group,
-            click: () => this.host.run("group", tab.id, group),
-          }))
-          .concat([
-            {
-              label: this.host.tr("Новая группа"),
-              click: () =>
-                this.host.run(
-                  "group",
-                  tab.id,
-                  this.host.tr("Группа") +
-                    " " +
-                    tab.id.toString().replace("-", ""),
-                ),
-            },
-            {
-              label: this.host.tr("Без группы"),
-              click: () => this.host.run("group", tab.id, ""),
-            },
-          ]),
+        label: this.host.tr("Папка"),
+        glyph: "folder",
+        submenu: this.host.folderDesk.choices(tab),
       },
       {
         label: this.host.tr("Дублировать"),

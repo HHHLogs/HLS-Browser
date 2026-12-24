@@ -795,25 +795,148 @@ dialog:not(#welcome)::backdrop {
   white-space: pre-line;
 }
 
-.tab:has(.group-tag, .sound-toggle) {
+.tab:has(.sound-toggle) {
   gap: 4px;
   padding-inline: 8px 4px;
-}
-.tab:has(.sound-toggle) {
-  min-width: 142px;
+  min-width: 92px;
 }
 .tab button:last-child {
   width: 24px;
 }
-@container tab (width < 144px) {
-  .tab .group-tag {
-    width: 7px;
-    height: 7px;
-    font-size: 0;
-    color: transparent;
-    background: var(--cyan);
-    flex: none;
+/* Many tabs shrink before the strip starts to scroll. The open one keeps its
+   title and its cross. */
+.tab {
+  min-width: 68px;
+}
+.tab.active {
+  min-width: 142px;
+}
+@container tab (width < 104px) {
+  .tab:not(.active, :hover) button:last-child {
+    display: none;
   }
+  .tab:not(.active) > span {
+    text-overflow: clip;
+    mask-image: linear-gradient(90deg, #000 55%, transparent);
+  }
+}
+#strip {
+  position: relative;
+  display: flex;
+  align-self: flex-end;
+  min-width: 0;
+}
+#tabs {
+  scroll-padding-inline: 34px;
+}
+#tabs-back,
+#tabs-on {
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  width: 30px;
+  height: 38px;
+  padding: 5px;
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--blue);
+}
+#tabs-back {
+  left: 0;
+  box-shadow: 8px 0 10px var(--panel);
+}
+#tabs-on {
+  right: 0;
+  box-shadow: -8px 0 10px var(--panel);
+}
+#tabs-all,
+#folder-new,
+#folder-more {
+  flex: none;
+  width: 30px;
+  height: 31px;
+  padding: 6px;
+  color: var(--muted);
+}
+:is(#tabs-all, #folder-new, #folder-more):hover {
+  color: var(--blue);
+}
+#folders {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  max-width: 40%;
+  margin-right: 7px;
+}
+#folder-chips {
+  display: flex;
+  gap: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  app-region: no-drag;
+}
+#folder-chips[hidden] {
+  display: none;
+}
+.folder {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  max-width: 180px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+header .folder svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.folder span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folder small {
+  opacity: 0.75;
+}
+.folder.active {
+  color: var(--ink);
+  background: var(--active);
+  border-color: var(--line);
+}
+.folder.active svg {
+  color: var(--blue);
+}
+.folder.target {
+  border-color: var(--cyan);
+  background: var(--hover);
+}
+/* An icon of one tone gets a background of the other one. */
+img[data-tone="dark"] {
+  background: #e6edf5;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1.5px #e6edf5;
+}
+img[data-tone="light"],
+[data-theme="light"] img[data-tone="dark"] {
+  background: none;
+  box-shadow: none;
+}
+[data-theme="light"] img[data-tone="light"] {
+  background: #40536b;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1.5px #40536b;
+}
+.in-folder {
+  margin-left: 8px;
+  color: var(--muted);
 }
 
 #fullscreen-strip {

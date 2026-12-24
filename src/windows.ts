@@ -64,6 +64,11 @@ import { requestDefaultBrowser } from "./default-browser";
 import { appearance, change, Profile, systemLanguage } from "./settings";
 import { type Link, remember, pageTitle } from "./library";
 import { CopyDesk, type Prompt } from "./copy-desk";
+import { FolderDesk } from "./folder-desk";
+import { ShellPainter } from "./icon-painter";
+import { NetIconSource } from "./icon-source";
+import { IconFinder } from "./site-icons";
+import { ProfileIcons, TabIcons } from "./tab-icons";
 import { Migration } from "./migration";
 import { ProfileCopy } from "./profile-copy";
 import { localDisk, OtherBrowsers } from "./other-browsers";
@@ -271,7 +276,7 @@ export async function launch() {
       if (!b.ctx.incognito) b.send("updateStatus", state);
   });
   if (updater) {
-    await updater.clean();
+    await updater.restore();
     updater.schedule(profile.settings.checkUpdates);
   }
   installCertificatePolicy((page) => {
@@ -462,14 +467,23 @@ export class Browser {
       const cmd = shortcut(input, this.tabs.finding);
       if (!cmd || cmd === "escape") return false;
       this.menus.hide(true);
-      if (typeof cmd === "number")
-        this.tabs.select(
-          this.tabs.items[cmd === 9 ? this.tabs.items.length - 1 : cmd - 1],
-        );
+      if (typeof cmd === "number") this.tabs.selectNumber(cmd);
       else this.run(cmd);
       return true;
     },
   );
+  readonly folderDesk = new FolderDesk<Tabs["items"][number]>({
+    tabs: () => this.tabs,
+    tr: (text) => this.tr(text),
+    prompt: (question) => this.prompt(question),
+    ask: (...content) => this.ask(...content),
+    menu: (items) => this.menus.open(items),
+    row: ({ url, title }) => ({
+      label: url ? pageTitle(url, title) : this.tr(title),
+      image: url ? this.ctx.profile.icons[new URL(url).origin] : undefined,
+      glyph: "globe",
+    }),
+  });
   private lists = new BrowserMenus(this);
   private fullscreen = new Fullscreen(this.win, (origin) =>
     this.send("fullscreen", origin),
@@ -513,8 +527,26 @@ export class Browser {
       pixel
         ? undefined
         : (v, y, h) => this.rail.sync(v, ctx.profile.settings, y, h),
+      new TabIcons(
+        new IconFinder(new NetIconSource(ctx.session), this.painter),
+        new ProfileIcons(ctx),
+        (origin, image) => {
+          if (this.tabs === space) this.send("icon", { origin, image });
+        },
+        () => new Promise((done) => setTimeout(done, 1000)),
+      ),
     );
     return space;
+  }
+  private painter = new ShellPainter(
+    (id, image) => this.send("paintIcon", { id, image }),
+    (run) => setTimeout(run, 4000),
+  );
+  private sendIcons() {
+    this.send("icons", {
+      ...this.ctx.profile.icons,
+      ...this.tabs.icons?.all(),
+    });
   }
   spaces() {
     return this.pixel ? [this.standard, this.pixel] : [this.standard];
@@ -774,7 +806,7 @@ export class Browser {
     this.ctx.listeners.add(this.refresh);
     this.tabs.covered = animated;
     this.tabs.activate();
-    this.send("icons", this.ctx.profile.icons);
+    this.sendIcons();
     this.refresh();
     this.send("switched");
     snapshot();
@@ -861,9 +893,9 @@ export class Browser {
       message: this.tr(message),
       note: note && this.tr(note),
       confirm: this.tr(confirm),
-      fields: fields.map(({ label, text }) => ({
+      fields: fields.map(({ label, ...rest }) => ({
+        ...rest,
         label: this.tr(label),
-        text,
       })),
     });
   }
@@ -1040,7 +1072,7 @@ export class Browser {
         w,
       );
     });
-    w.on("did-finish-load", () => this.send("icons", this.ctx.profile.icons));
+    w.on("did-finish-load", () => this.sendIcons());
     const crashes = new CrashBudget();
     watchRenderer(
       win,
@@ -1427,9 +1459,7 @@ export class Browser {
       e.preventDefault();
       if (typeof cmd === "number") {
         this.fullscreen.stop();
-        this.tabs.select(
-          this.tabs.items[cmd === 9 ? this.tabs.items.length - 1 : cmd - 1],
-        );
+        this.tabs.selectNumber(cmd);
       } else this.run(cmd);
     });
   }
@@ -1461,6 +1491,7 @@ export class Browser {
       this.shellMenu = a === true;
       return;
     }
+    if (action === "iconPainted") return this.painter.answer(a, b);
     if (action === "menuAnchor") return this.menus.position(a);
     if (action === "menuChoice") return this.menus.pick(a, b);
 
@@ -1806,6 +1837,19 @@ export class Browser {
       case "group":
         if (tab) x.organize(tab, action, b);
         return;
+      case "overview":
+      case "groupNew":
+      case "groupChoose":
+      case "groupList":
+      case "groupOpen":
+      case "groupActions":
+      case "groupMove":
+      case "groupDissolve":
+      case "groupRename":
+      case "groupEmpty":
+      case "groupDelete":
+        await this.folderDesk.run(action, a, b);
+        return;
       case "welcomeClosed":
         return this.dismissWelcome();
       case "translationError":
@@ -1900,8 +1944,7 @@ export class Browser {
       }
       case "moveLeft":
       case "moveRight": {
-        const adjacent =
-          x.items[x.items.indexOf(t) + (action === "moveLeft" ? -1 : 1)];
+        const adjacent = x.beside(action === "moveLeft" ? -1 : 1);
         if (adjacent) x.move(t.id, adjacent.id);
         snapshot();
         return this.render();
@@ -1913,14 +1956,7 @@ export class Browser {
         return this.render();
       case "next":
       case "prev":
-        return x.select(
-          x.items[
-            (x.items.indexOf(t) +
-              (action === "next" ? 1 : -1) +
-              x.items.length) %
-              x.items.length
-          ],
-        );
+        return x.select(x.beside(action === "next" ? 1 : -1, true)!);
       case "memory": {
         const now = Date.now();
         if (now - memorySample.time >= 2000)
@@ -1954,21 +1990,6 @@ export class Browser {
           p[linksKey].some((l) => l.url === a)
         )
           ctx.session.preconnect({ url: a, numSockets: 1 });
-        return;
-      case "overview":
-        this.menus.open(
-          x.items.map((item) => ({
-            label: item.url
-              ? pageTitle(item.url, item.title)
-              : this.tr(item.title),
-            image: item.url
-              ? this.ctx.profile.icons[new URL(item.url).origin]
-              : undefined,
-            type: "radio" as const,
-            checked: item === x.active,
-            click: () => x.select(item),
-          })),
-        );
         return;
       case "copyTab":
         if (tab && web(tab.url)) clipboard.writeText(tab.url);
@@ -2611,12 +2632,13 @@ export class Browser {
             if (browser.ctx === ctx) {
               browser.tabs.clearClosed();
               browser.dismissSuggestions();
-              browser.send("icons", {});
             }
           }
           p.history = [];
           ctx.trust.forget();
           p.icons = {};
+          for (const browser of windows)
+            if (browser.ctx === ctx) browser.sendIcons();
           await p.flush();
         }
         if (a === "cookies") await clearSitesData(ctx.session);

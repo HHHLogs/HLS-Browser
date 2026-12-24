@@ -26,12 +26,50 @@
         <img src="generated/app.png" alt="HLS" />
       </button>
       <span id="private" hidden>Приватно</span>
-      <div id="tabs" role="tablist"></div>
+      <div id="folders">
+        <div id="folder-chips" hidden></div>
+        <button
+          id="folder-more"
+          data-action="groupList"
+          data-icon="chevron-down"
+          aria-haspopup="menu"
+          title="Все папки вкладок"
+          hidden
+        ></button>
+        <button
+          id="folder-new"
+          data-action="groupNew"
+          data-icon="folder-plus"
+          title="Новая папка для вкладок"
+        ></button>
+      </div>
+      <div id="strip">
+        <button
+          id="tabs-back"
+          data-icon="chevron-left"
+          title="Предыдущие вкладки"
+          hidden
+        ></button>
+        <div id="tabs" role="tablist"></div>
+        <button
+          id="tabs-on"
+          data-icon="chevron-right"
+          title="Следующие вкладки"
+          hidden
+        ></button>
+      </div>
       <button
         id="new"
         data-action="new"
         data-icon="plus"
         title="Новая вкладка (Ctrl+T)"
+      ></button>
+      <button
+        id="tabs-all"
+        data-action="overview"
+        data-icon="chevron-down"
+        aria-haspopup="menu"
+        title="Список вкладок"
       ></button>
       <div class="drag"></div>
       <button
@@ -327,6 +365,10 @@
     <script src="island.js"></script>
     <script src="ambient.js"></script>
     <script src="tab-search.js"></script>
+    <script src="tab-strip.js"></script>
+    <script src="folder-bar.js"></script>
+    <script src="icon-paint.js"></script>
+    <script src="icon-tone.js"></script>
     <script src="drawer.js"></script>
     <script src="placement.js"></script>
     <script src="personal.js"></script>
