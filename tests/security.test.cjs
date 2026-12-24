@@ -79,10 +79,11 @@ test("session snapshot omits callback secrets and honors history switch", async 
     "https://example.org/?code=sample",
   ];
   p.settings.saveHistory = false;
-  p.windows = [{ urls, index: 0 }];
+  p.windows = [{ urls, index: 0, folders: ["Биржа"] }];
   await p.flush();
   const data = JSON.parse(await readFile(file, "utf8"));
   assert.deepEqual(data.windows[0].urls, [urls[0], "", "", ""]);
+  assert.deepEqual(data.windows[0].folders, ["Биржа"]);
   assert.equal(restorable(urls[3], true), false);
   assert.equal(
     restorable("https://example.org/#/auth?token=dummy", true),

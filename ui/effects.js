@@ -155,12 +155,13 @@ function hlsDialog({ message, confirm, cancel, note, fields = [] }) {
   const heading = el("h2", message);
   heading.id = "confirm-message";
   const actions = el("div", null, "tools");
-  const inputs = fields.map(({ label, text }) => {
+  const inputs = fields.map(({ label, text, value = "" }) => {
     const input = el("input");
     input.type = text ? "text" : "password";
     input.autocomplete = "off";
     input.maxLength = 512;
     input.placeholder = input.ariaLabel = label;
+    input.value = value;
     input.onkeydown = (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
@@ -196,6 +197,7 @@ function hlsDialog({ message, confirm, cancel, note, fields = [] }) {
   modal.onclose = () => finish(false);
   modal.showModal();
   (inputs[0] ?? actions.firstChild).focus();
+  inputs[0]?.select();
 }
 const tabMotion = new (class TabMotionController {
   capture(bar) {

@@ -276,6 +276,9 @@ async function run() {
   await send("select", 1);
   await page("/one");
   await send("group", 1, "Stars");
+  await wait("other tabs stay in view", "current.id!==1&&!current.group");
+  await send("groupOpen", "Stars");
+  await wait("folder opened", 'current.id===1&&current.group==="Stars"');
   await send("pin", 1);
   await send("mute", 1);
   await send("back");
@@ -313,6 +316,13 @@ async function run() {
   await wait("home preserves back", '!!$(".start")&&state.back');
   await send("back");
   await page("/two");
+  // Tabs outside the open folder are not touched.
+  await send("right", await ui("state.active"));
+  await pause(120);
+  assert.equal(await ui("state.tabs.length"), 4);
+  for (const id of await ui("state.tabs.filter(t=>!t.group).map(t=>t.id)"))
+    await send("group", id, "Stars");
+  await wait("one folder", 'state.tabs.every(t=>t.group==="Stars")');
   await send("right", await ui("state.active"));
   await wait("bulk close confirmation", '!!$("#confirm[open]")');
   await click("#confirm .primary");
@@ -561,6 +571,9 @@ async function run() {
     "download paused",
     '!!$("[data-download=resume]")&&$("[data-transfer]").dataset.status==="paused"',
   );
+  // Otherwise the window goes to the tray and the download continues.
+  await send("setting", "closeToTray", false);
+  await wait("tray switched off", "state.settings.closeToTray===false");
   win.close();
   await wait(
     "warn before interrupting download",

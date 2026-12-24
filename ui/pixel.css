@@ -8,17 +8,6 @@
   src: url(generated/latin.woff2) format("woff2");
   unicode-range: U+0000-02FF, U+2000-206F;
 }
-.tab .group-tag {
-  font-size: 11px;
-  font-weight: 400;
-  max-width: 35%;
-  color: var(--cyan);
-  background: var(--hover);
-  padding: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .tab > svg:not(.tabicon) {
   width: 13px;
   height: 13px;

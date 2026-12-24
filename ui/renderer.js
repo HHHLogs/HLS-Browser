@@ -32,6 +32,7 @@ $("#bookmark").onclick = () =>
   send(current.url && !current.error ? "bookmark" : "bookmarks");
 const island = createIsland(send);
 const welcome = createWelcome(send);
+const folderBar = new FolderBar();
 const ambient = new AmbientController();
 const pixelSwitch = new PixelTransition();
 const pixels = new PixelEffects();
@@ -172,7 +173,7 @@ document.addEventListener(
       node &&
       !node.closest("#popup") &&
       node.matches(
-        "[data-action=menu],#hls-tools,#addons,#scheme,#bookmarks-bar button",
+        "[data-action=menu],#hls-tools,#addons,#scheme,#bookmarks-bar button,#folder-more,#tabs-all",
       )
     )
       anchor(node);
@@ -260,7 +261,8 @@ function tabs(s, changed) {
   drag = null;
   const bar = $("#tabs");
   const before = pixelSwitch.flight ? null : tabMotion.capture(bar);
-  const nodes = s.tabs.map((t) => {
+  const shown = shownTabs(s.tabs, s.folder);
+  const nodes = shown.map((t) => {
     const tab = el(
       "div",
       null,
@@ -273,17 +275,17 @@ function tabs(s, changed) {
     tab.tabIndex = t.id === s.active ? 0 : -1;
     tab.onkeydown = (e) => {
       if (e.target !== tab) return;
-      const i = s.tabs.indexOf(t);
+      const i = shown.indexOf(t);
       const neighbor = {
-        ArrowLeft: (i + s.tabs.length - 1) % s.tabs.length,
-        ArrowRight: (i + 1) % s.tabs.length,
+        ArrowLeft: (i + shown.length - 1) % shown.length,
+        ArrowRight: (i + 1) % shown.length,
         Home: 0,
-        End: s.tabs.length - 1,
+        End: shown.length - 1,
       }[e.key];
       if (neighbor !== undefined) {
         e.preventDefault();
         bar.children[neighbor]?.focus();
-        send("select", s.tabs[neighbor].id);
+        send("select", shown[neighbor].id);
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         send("select", t.id);
@@ -293,7 +295,7 @@ function tabs(s, changed) {
       }
     };
     tab.setAttribute("aria-selected", String(t.id === s.active));
-    tab.title = t.group ? t.group + " · " + t.title : t.title;
+    tab.title = t.title;
     if (changed && t.id === s.active) tab.classList.add("selected-now");
     if (t.sleeping) {
       tab.classList.add("sleeping");
@@ -311,7 +313,7 @@ function tabs(s, changed) {
       if (
         !source ||
         source === tab ||
-        s.tabs.find((item) => item.id === drag)?.pinned !== t.pinned
+        shown.find((item) => item.id === drag)?.pinned !== t.pinned
       )
         return;
       const old = tabMotion.capture(bar);
@@ -327,7 +329,7 @@ function tabs(s, changed) {
         const index = Array.from(bar.children).findIndex(
           (node) => Number(node.dataset.tabId) === drag,
         );
-        send("move", drag, drag === t.id ? s.tabs[index]?.id : t.id);
+        send("move", drag, drag === t.id ? shown[index]?.id : t.id);
       }
       drag = null;
     };
@@ -357,15 +359,15 @@ function tabs(s, changed) {
           tr(t.muted ? "Включить звук" : "Выключить звук"),
           () => send("mute", t.id),
         ],
-        [tr("Группа") + "…", () => editGroup(t)],
+        [tr("Папка") + "…", () => send("groupChoose", t.id)],
         [tr("Дублировать"), () => send("duplicate", t.id)],
         ...(t.url
           ? [[tr("Копировать адрес страницы"), () => send("copyTab", t.id)]]
           : []),
-        ...(s.tabs.slice(s.tabs.indexOf(t) + 1).some((other) => !other.pinned)
+        ...(shown.slice(shown.indexOf(t) + 1).some((other) => !other.pinned)
           ? [[tr("Закрыть вкладки справа"), () => send("right", t.id)]]
           : []),
-        ...(s.tabs.some((other) => other.id !== t.id && !other.pinned)
+        ...(shown.some((other) => other.id !== t.id && !other.pinned)
           ? [[tr("Закрыть остальные"), () => send("others", t.id)]]
           : []),
         [tr("Закрыть вкладку"), () => send("close", t.id)],
@@ -377,7 +379,7 @@ function tabs(s, changed) {
     });
     close.title = tr("Закрыть вкладку");
     const glyph = t.url
-      ? siteIcon(t)
+      ? siteIcon({ ...t, icon: "tab" + t.id })
       : icon(
           {
             home: "globe",
@@ -415,20 +417,18 @@ function tabs(s, changed) {
       sound.append(icon(t.muted ? "volume-x" : "volume-2"));
       tab.append(sound);
     }
-    if (t.group) {
-      const tag = el("b", t.group, "group-tag");
-      tag.title = t.group;
-      tab.append(tag);
-    }
     tab.append(el("span", t.title), close);
     return tab;
   });
-  const focused = bar.contains(document.activeElement);
+  const focused = bar.contains(document.activeElement),
+    place = bar.scrollLeft;
   bar.replaceChildren(...nodes);
+  bar.scrollLeft = place;
   if (focused) bar.querySelector(".active")?.focus({ preventScroll: true });
   tabMotion.play(bar, before);
   if (changed)
     bar.querySelector(".active")?.scrollIntoView({ inline: "nearest" });
+  folderBar.edges();
 }
 function selectVisibleTab(id) {
   const bar = $("#tabs");
@@ -457,6 +457,7 @@ function render(s) {
     current?.error !== t.error;
   const tabsChanged =
     !state ||
+    state.folder !== s.folder ||
     state.tabs.length !== s.tabs.length ||
     s.tabs.some((tab, i) => {
       const old = state.tabs[i];
@@ -532,6 +533,7 @@ function render(s) {
     s.softwareGraphics,
   );
   accessories(s, t);
+  folderBar.render(s);
   if (tabsChanged) tabs(s, switched);
   else if (switched && !drag) selectVisibleTab(t.id);
   if (
@@ -664,29 +666,33 @@ const siteIcons = {
   "chess.com": "game",
 };
 let savedIcons = {};
+// A tab has the icon of its page. Everything else shows the one of the site.
 function siteIcon(link) {
   const node = siteGlyph(link);
   node.dataset.siteOrigin = new URL(link.url).origin;
+  if (link.icon) node.dataset.siteTab = link.icon;
   return node;
 }
 // Patch only the glyph. The tab strip, home widgets and library retain focus
 // and scroll positions when a favicon finishes loading in the background.
 function applyIcons(origin) {
   for (const node of document.querySelectorAll("[data-site-origin]")) {
-    const host = node.dataset.siteOrigin;
-    if (origin && origin !== host) continue;
-    if (!savedIcons[host] && node.tagName !== "IMG") continue;
-    const glyph = siteIcon({ url: host, id: "site" });
+    const { siteOrigin: host, siteTab: own } = node.dataset;
+    if (origin && origin !== host && origin !== own) continue;
+    if (!savedIcons[own] && !savedIcons[host] && node.tagName !== "IMG")
+      continue;
+    const glyph = siteIcon({ url: host, id: "site", icon: own });
     if (node.classList.contains("tabicon")) glyph.classList.add("tabicon");
     node.replaceWith(glyph);
   }
 }
 function siteGlyph(link) {
-  const image = savedIcons[new URL(link.url).origin];
+  const image = savedIcons[link.icon] ?? savedIcons[new URL(link.url).origin];
   if (image) {
     const img = el("img", null, "site");
     img.src = image;
     img.alt = "";
+    img.onload = () => markTone(img);
     img.onerror = () => img.replaceWith(icon("globe"));
     return img;
   }
@@ -1373,6 +1379,10 @@ listen((topic, data) => {
     else delete savedIcons[data.origin];
     applyIcons(data.origin);
   }
+  if (topic === "paintIcon")
+    void smallIcon(data.image).then((image) =>
+      send("iconPainted", data.id, image),
+    );
   if (topic === "fullscreen") {
     const strip = $("#fullscreen-strip");
     strip.hidden = !data;

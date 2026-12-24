@@ -14,7 +14,10 @@ import { category } from "./connect";
 import { zoomFor } from "./zoom";
 import { trail, type Trail } from "./trail";
 import { Workspace } from "./workspace";
-import { favicon, pageTitle, remember } from "./library";
+import { pageTitle, remember } from "./library";
+import { iconList } from "./site-icons";
+import type { TabIconList } from "./tab-icons";
+import { Folders, type FolderList } from "./folders";
 import type { ForeignTab } from "./snss";
 import { web } from "./navigation";
 import type { Context } from "./sessions";
@@ -32,6 +35,8 @@ export type SavedSpace = {
   urls: string[];
   index: number;
   options?: (TabOptions & { page: Page; title?: string })[];
+  // Folders of the window in their order, the empty ones as well.
+  folders?: string[];
 };
 type Tab = TabOptions & {
   id: number;
@@ -160,7 +165,8 @@ export class Tabs extends Workspace<Tab> {
     if (
       !saved ||
       this.items.length !== saved.urls.length ||
-      this.items[saved.index] !== this.active
+      this.items[saved.index] !== this.active ||
+      this.folders.names.join("\n") !== (saved.folders ?? []).join("\n")
     )
       return false;
     return this.items.every((tab, i) => {
@@ -176,8 +182,10 @@ export class Tabs extends Workspace<Tab> {
     });
   }
   save(): SavedSpace {
+    const folders = [...this.folders.names];
     return {
       ...this.snapshot(),
+      ...(folders.length ? { folders } : {}),
       options: this.items.map(({ pinned, group, muted, page, url, title }) => ({
         ...(url ? { title } : {}),
         pinned,
@@ -189,13 +197,12 @@ export class Tabs extends Workspace<Tab> {
   }
   restore(saved?: SavedSpace) {
     if (!saved?.urls?.length) return;
+    for (const name of saved.folders ?? []) this.folders.add(name);
     for (const [i, url] of saved.urls.entries()) {
       const meta = saved.options?.[i];
       const page = meta && Object.hasOwn(pages, meta.page) ? meta.page : "home";
-      const tab = this.add(url, page, false);
+      const tab = this.add(url, page, false, meta?.group ?? "");
       if (tab.url && meta?.title) tab.title = pageTitle(tab.url, meta.title);
-      tab.group =
-        typeof meta?.group === "string" ? meta.group.slice(0, 24) : "";
       tab.pinned = meta?.pinned === true;
       tab.muted = meta?.muted === true;
     }
@@ -216,7 +223,114 @@ export class Tabs extends Workspace<Tab> {
   override move(id: number, target: number) {
     const from = this.items.find((t) => t.id === id),
       to = this.items.find((t) => t.id === target);
-    if (from && to && from.pinned === to.pinned) super.move(id, target);
+    if (from && to && from.pinned === to.pinned && from.group === to.group)
+      super.move(id, target);
+  }
+  // The folder on the screen is the one of the open tab.
+  get folder() {
+    return this.active?.group ?? "";
+  }
+  get shown() {
+    return this.within(this.folder);
+  }
+  // The neighbour of the open tab in the strip.
+  beside(step: number, around = false) {
+    const { shown } = this;
+    const index = shown.indexOf(this.active) + step;
+    return shown[around ? (index + shown.length) % shown.length : index];
+  }
+  // Ctrl+1 to Ctrl+8, and Ctrl+9 for the last tab of the strip.
+  selectNumber(number: number) {
+    const { shown } = this;
+    this.select(shown[number === 9 ? shown.length - 1 : number - 1]);
+  }
+  private within(folder: string) {
+    return this.items.filter((t) => t.group === folder);
+  }
+  open(folder: string) {
+    if (folder && !this.folders.has(folder)) return;
+    const tabs = this.within(folder);
+    const last = this.folders.last(folder);
+    if (tabs.length) this.select(tabs.find((t) => t.id === last) ?? tabs[0]);
+    else this.add("", "home", true, folder);
+  }
+  // The tab that takes over from one that leaves the strip. A folder left
+  // without tabs gives way to the tabs outside of folders.
+  private replace(folder: string, index: number, opener?: number) {
+    const rest = this.within(folder);
+    if (!rest.length) return this.open("");
+    this.select(
+      rest.find((t) => t.id === opener) ??
+        rest[Math.min(index, rest.length - 1)],
+    );
+  }
+  private put(t: Tab, folder: unknown) {
+    const from = t.group,
+      index = this.within(from).indexOf(t),
+      name = this.folders.add(folder);
+    if (name === from) return;
+    const mates = this.within(name).filter((other) => !other.pinned);
+    t.group = name;
+    this.items.splice(this.items.indexOf(t), 1);
+    const place = t.pinned
+      ? this.items.filter((other) => other.pinned).length
+      : mates.length
+        ? this.items.indexOf(mates[mates.length - 1]) + 1
+        : this.items.length;
+    this.items.splice(place, 0, t);
+    if (t !== this.active) return;
+    // The user stays with the other tabs and follows only the last one.
+    if (this.within(from).length) this.replace(from, index);
+    else this.folders.keep(name, t.id);
+  }
+  // Returns the name of the new folder, which may have got a number.
+  addFolder(name: unknown, tab?: Tab) {
+    const folder = this.folders.create(name);
+    if (!folder) return "";
+    if (tab) {
+      this.put(tab, folder);
+      this.select(tab);
+    } else this.open(folder);
+    return folder;
+  }
+  renameFolder(from: string, to: unknown) {
+    const name = this.folders.rename(from, to);
+    for (const t of [...this.items, ...this.closed])
+      if (t.group === from) t.group = name;
+    this.changed();
+    return name;
+  }
+  moveFolder(name: string, target: string) {
+    this.folders.move(name, target);
+    this.changed();
+  }
+  // The folder goes, its tabs stay.
+  dissolveFolder(name: string) {
+    if (!name) return;
+    for (const t of [...this.items, ...this.closed])
+      if (t.group === name) t.group = "";
+    this.folders.remove(name);
+    if (this.active) this.folders.keep("", this.active.id);
+    this.changed();
+  }
+  // Closes the tabs of a folder and leaves the folder. Pinned tabs stay.
+  emptyFolder(name: string) {
+    if (name) this.closeAll(this.within(name).filter((t) => !t.pinned));
+  }
+  removeFolder(name: string) {
+    if (!name) return;
+    this.closeAll(this.within(name));
+    this.folders.remove(name);
+    this.changed();
+  }
+  // Leaves first, so that none of the closing pages is loaded on the way.
+  private closeAll(tabs: Tab[]) {
+    if (tabs.includes(this.active)) {
+      const rest = this.shown.filter((t) => !tabs.includes(t));
+      if (rest.length) this.select(rest[0]);
+      else this.open("");
+    }
+    for (const t of tabs) this.close(t);
   }
   organize(t: Tab, action: string, value: unknown) {
     if (action === "mute") {
@@ -226,20 +340,11 @@ export class Tabs extends Workspace<Tab> {
       this.items.splice(this.items.indexOf(t), 1);
       t.pinned = !t.pinned;
       this.items.splice(this.items.filter((item) => item.pinned).length, 0, t);
-    } else if (action === "group" && typeof value === "string") {
-      t.group = value.trim().slice(0, 24);
-      const last = this.items.findLast(
-        (item) =>
-          item !== t && item.group === t.group && item.pinned === t.pinned,
-      );
-      if (t.group && last) {
-        this.items.splice(this.items.indexOf(t), 1);
-        this.items.splice(this.items.indexOf(last) + 1, 0, t);
-      }
-    }
+    } else if (action === "group" && typeof value === "string")
+      this.put(t, value);
     this.changed();
   }
-  private shown?: WebContentsView;
+  private onScreen?: WebContentsView;
   private closed: Closed[] = [];
   private snapshotTab(t: Tab): Closed {
     const { id, url, title, page, pinned, muted, group, firstPage, resume } = t;
@@ -299,6 +404,8 @@ export class Tabs extends Workspace<Tab> {
       offset: number,
       total: number,
     ) => void,
+    readonly icons?: TabIconList,
+    readonly folders: FolderList = new Folders(),
   ) {
     super();
   }
@@ -333,13 +440,19 @@ export class Tabs extends Workspace<Tab> {
     }
     return pageTitle(url);
   }
-  add(url = "", page: Page = "home", select = true) {
+  // A new tab opens in the folder that is on the screen.
+  add(
+    url = "",
+    page: Page = "home",
+    select = true,
+    folder: unknown = this.folder,
+  ) {
     const address = web(url);
     const t: Tab = {
       id: this.pixel ? -++this.seq : ++this.seq,
       opener: select ? this.active?.id : undefined,
       pinned: false,
-      group: "",
+      group: this.folders.add(folder),
       muted: false,
       page,
       url: address,
@@ -360,9 +473,8 @@ export class Tabs extends Workspace<Tab> {
       if (!address || open.has(address)) continue;
       open.add(address);
       count++;
-      const tab = this.add(address, "home", false);
+      const tab = this.add(address, "home", false, group);
       tab.title = pageTitle(address, title);
-      tab.group = group.trim().slice(0, 24);
       if (pinned) this.organize(tab, "pin", undefined);
     }
     return count;
@@ -376,6 +488,7 @@ export class Tabs extends Workspace<Tab> {
       if (this.active.sleep) this.active.sleep.since = Date.now();
     }
     this.active = t;
+    this.folders.keep(t.group, t.id);
     t.inactiveSince = undefined;
     if (!this.deep) void t.sleep?.wake().then(() => t.translation?.poll());
     if (!this.visible) {
@@ -391,13 +504,13 @@ export class Tabs extends Workspace<Tab> {
   layout() {
     const view =
       !this.visible || this.active?.error ? undefined : this.active?.view;
-    if (this.shown !== view) {
-      if (this.shown) {
-        this.shown.setVisible(false);
-        this.win.contentView.removeChildView(this.shown);
+    if (this.onScreen !== view) {
+      if (this.onScreen) {
+        this.onScreen.setVisible(false);
+        this.win.contentView.removeChildView(this.onScreen);
       }
       if (view) this.win.contentView.addChildView(view, 0);
-      this.shown = view;
+      this.onScreen = view;
     }
     const [width, height] = this.win.getContentSize();
     view?.setVisible(!this.covered && !this.deep);
@@ -426,19 +539,13 @@ export class Tabs extends Workspace<Tab> {
     });
   }
   close(t: Tab) {
-    const index = this.items.indexOf(t);
-    if (index < 0) return;
+    if (!this.items.includes(t)) return;
+    const index = this.within(t.group).indexOf(t);
     this.closed.unshift(this.snapshotTab(t));
     this.closed.length = Math.min(20, this.closed.length);
-    this.items.splice(index, 1);
-    if (this.active === t) {
-      if (this.items.length)
-        this.select(
-          this.items.find((item) => item.id === t.opener) ??
-            this.items[Math.min(index, this.items.length - 1)],
-        );
-      else this.add();
-    }
+    this.items.splice(this.items.indexOf(t), 1);
+    this.icons?.closed(t.id);
+    if (this.active === t) this.replace(t.group, index, t.opener);
     this.dispose(t);
     this.changed();
   }
@@ -455,13 +562,13 @@ export class Tabs extends Workspace<Tab> {
       record;
     const pinned = !duplicate && record.pinned;
     const pinCount = this.items.filter((t) => t.pinned).length;
-    const t = this.add(url, page, false);
+    const t = this.add(url, page, false, group);
     this.items.pop();
     const position = pinned
       ? Math.min(index, pinCount)
       : Math.max(index + Number(duplicate), pinCount);
     this.items.splice(position, 0, t);
-    Object.assign(t, { pinned, group, muted, title, firstPage, resume });
+    Object.assign(t, { pinned, muted, title, firstPage, resume });
     if (url && trail && trail.entries.length > 1) this.load(t, url, trail);
     this.select(t);
   }
@@ -478,7 +585,10 @@ export class Tabs extends Workspace<Tab> {
     if (index < 0) return [];
     return this.items.filter(
       (other, i) =>
-        !other.pinned && other !== t && (side === "others" || i > index),
+        !other.pinned &&
+        other !== t &&
+        other.group === t.group &&
+        (side === "others" || i > index),
     );
   }
   dispose(t: Tab) {
@@ -490,10 +600,10 @@ export class Tabs extends Workspace<Tab> {
     t.translation?.pause();
     t.translation = undefined;
     t.view = undefined;
-    if (this.shown === view && view) {
+    if (this.onScreen === view && view) {
       this.overlay?.(undefined, 0, 0);
       this.win.contentView.removeChildView(view);
-      this.shown = undefined;
+      this.onScreen = undefined;
     }
     if (page) page.close({ waitForBeforeUnload: false });
   }
@@ -503,6 +613,7 @@ export class Tabs extends Workspace<Tab> {
     const saved = t.view && trail(t.view.webContents.navigationHistory);
     if (saved) t.resume = { direction, trail: saved };
     this.dispose(t);
+    this.icons?.moved(t.id, "");
     Object.assign(t, { page, url: "", title: pages[page], error: "" });
     this.win.webContents.focus();
     this.changed();
@@ -566,6 +677,7 @@ export class Tabs extends Workspace<Tab> {
     t.error = "";
     if (t.url !== url) t.title = this.knownTitle(url);
     t.url = url;
+    this.icons?.moved(t.id, url);
     const w = t.view.webContents;
     const { recovery } = this.ctx.network;
     recovery.cancel(w.id);
@@ -802,7 +914,7 @@ export class Tabs extends Workspace<Tab> {
       guardPopups(
         w,
         (url, background) => {
-          if (valid()) this.add(url, "home", !background);
+          if (valid()) this.add(url, "home", !background, t.group);
         },
         (url) => {
           if (!valid()) return;
@@ -842,31 +954,15 @@ export class Tabs extends Workspace<Tab> {
       }
     };
     w.on("page-favicon-updated", (_, icons) => {
-      if (!valid() || !web(t.url) || this.ctx.incognito) return;
-      const url = t.url,
-        origin = new URL(url).origin;
-      const wanted = () =>
-        [
-          profile.history,
-          profile.shortcuts,
-          profile.pixelShortcuts,
-          profile.bookmarks,
-        ].some((list) =>
-          list.some((link) => new URL(link.url).origin === origin),
-        );
-      if (profile.icons[origin] || !wanted()) return;
-      void favicon(w.session, url, icons)
-        .then((image) => {
-          if (!image || !valid() || !wanted()) return;
-          profile.icons[origin] = image;
-          const keys = Object.keys(profile.icons);
-          if (keys.length > 128) {
-            delete profile.icons[keys[0]];
-            this.ctx.update("icon", keys[0]);
-          }
-          this.ctx.update("icon", origin);
-        })
-        .catch(() => {});
+      if (valid() && web(t.url)) void this.icons?.named(t.id, t.url, icons);
+    });
+    // The same list, but earlier: see icon-preload.ts.
+    w.ipc.on("icons", (event, found) => {
+      const icons = iconList(found),
+        url = w.getURL();
+      if (event.senderFrame !== w.mainFrame || !icons.length) return;
+      if (valid() && t.url === url && !t.error)
+        void this.icons?.named(t.id, url, icons);
     });
     w.on("page-title-updated", (_, title) => {
       if (valid() && web(t.url) && w.getURL() === t.url && !t.error) {
@@ -882,6 +978,7 @@ export class Tabs extends Workspace<Tab> {
       else if (t.url !== url) t.title = this.knownTitle(url);
       t.url = url;
       t.error = "";
+      this.icons?.moved(t.id, url);
       if (!this.ctx.incognito && this.ctx.profile.settings.saveHistory) {
         remember(this.ctx.profile.history, {
           url,
@@ -1002,6 +1099,8 @@ export class Tabs extends Workspace<Tab> {
       zoom: Math.round((w?.zoomFactor || 1) * 100),
       finding: this.finding,
       offer: this.offer,
+      folder: this.folder,
+      folders: [...this.folders.names],
       tabs: this.items.map(
         ({
           id,

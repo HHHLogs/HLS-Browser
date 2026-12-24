@@ -114,6 +114,11 @@ export class Context {
       () => !incognito && profile.settings.savePasswords,
       () => this.update(),
     );
+    s.registerPreloadScript({
+      type: "frame",
+      id: "icons",
+      filePath: path.join(__dirname, "icon-preload.js"),
+    });
     if (!incognito)
       s.registerPreloadScript({
         type: "frame",

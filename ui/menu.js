@@ -36,6 +36,7 @@ function renderHlsMenu(panel, rows, pick, layout) {
         const image = document.createElement("img");
         image.alt = "";
         image.src = row.image;
+        image.onload = () => markTone(image);
         image.onerror = () => image.replaceWith(glyph("globe"));
         button.append(image);
       } else if (row.glyph) button.append(glyph(row.glyph));

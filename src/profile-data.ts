@@ -1,4 +1,5 @@
 import { readFile, writeFile, rename } from "node:fs/promises";
+import { folderName, Folders } from "./folders";
 import { web } from "./navigation";
 import { exemptions, permissions } from "./permissions";
 import type { TextSeal } from "./sealed";
@@ -56,8 +57,7 @@ export function windows(items: unknown): SavedSpace[] {
           return {
             pinned: entry.pinned === true,
             muted: entry.muted === true,
-            group:
-              typeof entry.group === "string" ? entry.group.slice(0, 24) : "",
+            group: folderName(entry.group),
             page:
               entry.page === "settings" ||
               entry.page === "bookmarks" ||
@@ -71,7 +71,15 @@ export function windows(items: unknown): SavedSpace[] {
           };
         })
       : undefined;
-    return [{ urls, index, ...(options ? { options } : {}) } as SavedSpace];
+    const { names } = new Folders(item.folders);
+    return [
+      {
+        urls,
+        index,
+        ...(options ? { options } : {}),
+        ...(names.length ? { folders: [...names] } : {}),
+      } as SavedSpace,
+    ];
   });
 }
 export function grants(input: unknown) {

@@ -9,7 +9,7 @@ import { fresh } from "./fresh.mjs";
 const output = "ui/generated";
 await mkdir(output, { recursive: true });
 const names =
-  "bed-double moon lock-keyhole key-round languages panels-top-left shield-alert shield moon-star sparkle toolbox wifi palette pause folder bookmark-plus pin volume-2 volume-x house arrow-left arrow-right rotate-cw search ellipsis-vertical chevron-down chevron-right chevron-left layout-grid clock bookmark download puzzle settings cpu shield-check zap gamepad-2 plus x minus square copy globe check arrow-up-right sliders-horizontal pencil trash-2 grip-vertical eye eye-off arrow-up arrow-down maximize-2 minimize-2".split(
+  "bed-double moon lock-keyhole key-round languages panels-top-left shield-alert shield moon-star sparkle toolbox wifi palette pause folder folder-plus folder-minus bookmark-plus pin volume-2 volume-x house arrow-left arrow-right rotate-cw search ellipsis-vertical chevron-down chevron-right chevron-left layout-grid clock bookmark download puzzle settings cpu shield-check zap gamepad-2 plus x minus square copy globe check arrow-up-right sliders-horizontal pencil trash-2 grip-vertical eye eye-off arrow-up arrow-down maximize-2 minimize-2".split(
     " ",
   );
 const symbols = await Promise.all(

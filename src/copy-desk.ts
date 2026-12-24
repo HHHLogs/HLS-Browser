@@ -4,7 +4,7 @@ export type Prompt = {
   message: string;
   note?: string;
   // Every field is a password unless it is marked as text.
-  fields: { label: string; text?: boolean }[];
+  fields: { label: string; text?: boolean; value?: string }[];
   confirm: string;
 };
 export interface CopyHost extends CopyTarget {
