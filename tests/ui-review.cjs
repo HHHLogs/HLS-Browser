@@ -287,7 +287,11 @@ async function run() {
   await send("new");
   await wait("second", "state.tabs.length===2");
   const active = await ui("current.id");
-  await ui("editGroup(current)");
+  await send("groupRename", "Тест");
+  await wait("naming a folder", '$("#confirm input")?.value==="Тест"');
+  key(w, "Escape");
+  await wait("naming cancelled", '!$("dialog[open]")');
+  await ui('bookmarkEditor({folders:["Тест"]})');
   await click(".name-options button");
   await wait("dialog dropdown", '!!$("dialog #popup:popover-open")');
   key(w, "Escape");
@@ -295,7 +299,9 @@ async function run() {
   await click(".name-options button");
   await click("#popup button");
   assert.equal(await ui('$(".name-options input").value'), "Тест");
-  key(w, "Escape");
+  await ui(
+    '(()=>{const box=$("#bookmark-editor");box.close();box.remove()})()',
+  );
   await wait("exit modal", '!$("dialog[open]")&&!!$("body>#popup")');
   await ui(`(()=>{
   const [a,b]=document.querySelectorAll(".tab"),dataTransfer=new DataTransfer();

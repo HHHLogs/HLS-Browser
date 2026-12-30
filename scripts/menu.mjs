@@ -52,6 +52,15 @@ const build = () =>
     "run build",
     "Программа не собралась. Скопируйте текст выше и пришлите его разработчику.",
   );
+async function archive(script) {
+  console.log("\nСобираю архив. Это около минуты.\n");
+  const { build } = await import(script);
+  try {
+    return await build();
+  } catch (error) {
+    throw new Failure(error.message);
+  }
+}
 function open(file, args) {
   spawn(file, args, { cwd: root, detached: true, stdio: "ignore" }).unref();
 }
@@ -154,22 +163,47 @@ export const items = {
       return "Папка с журналом открыта. Адресов сайтов и паролей в журнале нет.";
     },
   },
+  8: {
+    title: "Собрать архив сайта загрузки для сервера",
+    run: () => archive("./server-package.mjs"),
+  },
+  9: {
+    title: "Собрать архив для подписи на другом компьютере",
+    run: () => archive("./sign-package.mjs"),
+  },
+  10: {
+    title: "Выпустить новую версию: сборка, подпись, публикация на GitHub",
+    async run({ ask, print }) {
+      const wizard = await import("./release-wizard.mjs");
+      const outside = wizard.office({
+        ask: (question) => ask("\n  " + question),
+        say: (line) => print("  " + line),
+        build: () => items[4].run(),
+      });
+      try {
+        return await wizard.build(outside);
+      } catch (error) {
+        throw new Failure(error.message);
+      }
+    },
+  },
 };
 export async function menu(ask, print = console.log) {
+  const last = Object.keys(items).at(-1);
   for (;;) {
     print("\n  HLS Browser\n");
     for (const [key, item] of Object.entries(items))
       print("  " + key + ". " + item.title);
     print("  0. Выход\n");
-    const answer = (await ask("Введите цифру и нажмите Enter: "))?.trim();
+    const answer = (await ask("Введите номер и нажмите Enter: "))?.trim();
     if (answer === undefined || answer === "0") return;
     const item = Object.hasOwn(items, answer) ? items[answer] : undefined;
     if (!item) {
-      print("\nТакого пункта нет. Введите цифру от 0 до 7.");
+      print("\nТакого пункта нет. Введите номер от 0 до " + last + ".");
       continue;
     }
     try {
-      print("\nГОТОВО. " + (await item.run()));
+      print("\nГОТОВО. " + (await item.run({ ask, print })));
     } catch (error) {
       print(
         "\nНЕ ПОЛУЧИЛОСЬ. " +

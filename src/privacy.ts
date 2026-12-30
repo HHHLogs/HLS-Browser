@@ -33,7 +33,7 @@ export function restorable(value: string, history: boolean) {
   return !carriesSecret(url);
 }
 export function sessionSnapshot(windows: SavedSpace[], history: boolean) {
-  return windows.map(({ urls, index, options }) => {
+  return windows.map(({ urls, index, options, folders }) => {
     const safe = urls.map((url) => (restorable(url, history) ? url : ""));
     return {
       urls: safe,
@@ -52,6 +52,8 @@ export function sessionSnapshot(windows: SavedSpace[], history: boolean) {
             ),
           }
         : {}),
+      // Names given by the user. They tell nothing about the sites.
+      ...(folders ? { folders } : {}),
     };
   });
 }

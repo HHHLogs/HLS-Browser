@@ -8,7 +8,7 @@ import type { Downloads } from "./downloads";
 import { awaken } from "./layer";
 import type { Appearance } from "./menu";
 
-type Data = Appearance & {rows:ReturnType<Downloads["recent"]>};
+type Data = Appearance & { rows: ReturnType<Downloads["recent"]> };
 
 // A transient child surface, never a new application window. It receives
 // only public transfer metadata and cannot pick paths or open executables.

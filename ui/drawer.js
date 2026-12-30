@@ -283,6 +283,7 @@ function createDrawer(send) {
           button("×", () => send("close", t.id)),
         );
         if (t.id === state.active) choose.prepend(icon("check"));
+        if (t.group) choose.append(el("small", t.group, "in-folder"));
         return line;
       });
       group(

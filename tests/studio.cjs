@@ -119,6 +119,9 @@ async function test() {
       "new home tab",
       'state.tabs.length===2 && $("textarea")?.value==="Offline"',
     );
+    // Otherwise the window goes to the tray without a question.
+    await ui('window.hls.send("setting","closeToTray",false)');
+    await check("tray switched off", "state.settings.closeToTray===false");
     win.close();
     await check(
       "close confirmation",

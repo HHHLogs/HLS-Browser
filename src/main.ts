@@ -5,6 +5,7 @@ import { web } from "./navigation";
 import { browserAgent, loadShield } from "./shield";
 import { FileJournal, recordConsole, recordProcesses } from "./journal";
 import { lockDown } from "./sessions";
+import { updateAtStart } from "./update-windows";
 import {
   applyNetworkPolicy,
   applyPagePriority,
@@ -55,6 +56,16 @@ else {
   app
     .whenReady()
     .then(async () => {
+      // Someone who opens a link is in a hurry: the update waits for the next
+      // start or for the button.
+      if (
+        !initial &&
+        (await updateAtStart().catch((e) => {
+          console.error("The update was not installed", e);
+          return false;
+        }))
+      )
+        return;
       lockDown(session.defaultSession);
       // Before the first page. Other protections work without the lists.
       await loadShield().catch((e) =>

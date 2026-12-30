@@ -1,13 +1,31 @@
 import { createHash, verify } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readdir, rm, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, join } from "node:path";
 import { updateKey } from "./update-key";
 
 const base = "https://hhhlogs.github.io/HLS-Browser/";
 export const changesUrl = base + "changelog.html";
 const chunkSize = 32 * 1024 ** 2;
 const maximum = 512 * 1024 ** 2;
+// Describes the downloaded installer for the next start of the browser.
+const pendingName = "pending.json";
+type Pending = {
+  /** The signed description, checked again before it is trusted. */
+  manifest: string;
+  /** False when the person downloaded it by hand and installs it by hand. */
+  automatic: boolean;
+  /** The next start has already tried to install it. */
+  tried: boolean;
+};
 type Release = {
   version: string;
   size: number;
@@ -98,7 +116,12 @@ async function* request(name: string, limit: number, signal: AbortSignal) {
 }
 export class Updates {
   state: UpdateState = { phase: "idle" };
+  /** Settles when the choice made by schedule() is on disk. */
+  saved: Promise<void> = Promise.resolve();
   private release?: Release;
+  private manifest = "";
+  private automatic = false;
+  private tried = false;
   private timer?: NodeJS.Timeout;
   private transfer?: AbortController;
   private lifetime = new AbortController();
@@ -113,22 +136,51 @@ export class Updates {
     this.state = { phase, version, size, percent };
     if (!this.lifetime.signal.aborted) this.notify(this.state);
   }
-  async clean() {
+  /** Finds an update downloaded earlier and removes everything else. */
+  async restore() {
+    const kept = await this.findPending().catch(() => undefined);
     // A previous installer can still be finishing when it restarts HLS.
     const files = await readdir(this.dir).catch(() => []);
     for (const file of files) {
-      if (/^hls-[a-f0-9]{64}\.(exe|part)$/.test(file))
+      if (kept && (file === kept || file === pendingName)) continue;
+      if (file === pendingName || /^hls-[a-f0-9]{64}\.(exe|part)$/.test(file))
         await rm(join(this.dir, file), { force: true }).catch(() => {});
     }
   }
+  private async findPending() {
+    const file = join(this.dir, pendingName);
+    const saved: Pending = JSON.parse(await readFile(file, "utf8"));
+    const release = readManifest(Buffer.from(saved.manifest), this.key);
+    const installer = this.path(release) + ".exe";
+    if (
+      !newer(release.version, this.installed) ||
+      (await stat(installer)).size !== release.size
+    )
+      return;
+    this.release = release;
+    this.manifest = saved.manifest;
+    this.automatic = saved.automatic === true;
+    this.tried = saved.tried !== false;
+    this.publish("ready");
+    return basename(installer);
+  }
+  private savePending() {
+    const { manifest, automatic, tried } = this;
+    const pending: Pending = { manifest, automatic, tried };
+    return writeFile(join(this.dir, pendingName), JSON.stringify(pending));
+  }
   schedule(enabled: boolean) {
     clearInterval(this.timer);
+    this.automatic = enabled;
+    if (this.ready) this.saved = this.savePending().catch(() => {});
     if (!enabled) return;
-    const tick = () => {
-      void this.check();
+    const tick = async () => {
+      await this.check();
+      if (this.automatic && this.state.phase === "available")
+        await this.download();
     };
-    tick();
-    this.timer = setInterval(tick, 6 * 60 * 60 * 1000);
+    void tick();
+    this.timer = setInterval(() => void tick(), 6 * 60 * 60 * 1000);
     this.timer.unref();
   }
   stop() {
@@ -136,7 +188,39 @@ export class Updates {
     this.lifetime.abort();
     this.cancel();
   }
+  private async latest() {
+    const parts: Uint8Array[] = [];
+    const signal = AbortSignal.any([
+      this.lifetime.signal,
+      AbortSignal.timeout(20000),
+    ]);
+    for await (const bytes of request("update.json", 8192, signal))
+      parts.push(bytes);
+    const manifest = Buffer.concat(parts);
+    return { release: readManifest(manifest, this.key), manifest };
+  }
+  /** A newer release takes the place of the one that waits, quietly. */
+  private async replace() {
+    const found = await this.latest().catch(() => undefined);
+    const waiting = this.release;
+    if (
+      !found ||
+      !waiting ||
+      !this.ready ||
+      !newer(found.release.version, waiting.version)
+    )
+      return;
+    for (const file of [
+      join(this.dir, pendingName),
+      this.path(waiting) + ".exe",
+    ])
+      await rm(file, { force: true }).catch(() => {});
+    this.release = found.release;
+    this.manifest = found.manifest.toString("utf8");
+    this.publish("available");
+  }
   async check() {
+    if (this.ready && !this.lifetime.signal.aborted) return this.replace();
     if (
       ![
         "idle",
@@ -151,16 +235,11 @@ export class Updates {
     this.release = undefined;
     this.publish("checking");
     try {
-      const parts: Uint8Array[] = [];
-      const signal = AbortSignal.any([
-        this.lifetime.signal,
-        AbortSignal.timeout(20000),
-      ]);
-      for await (const bytes of request("update.json", 8192, signal))
-        parts.push(bytes);
-      const info = readManifest(Buffer.concat(parts), this.key);
-      if (!newer(info.version, this.installed)) return this.publish("current");
-      this.release = info;
+      const { release, manifest } = await this.latest();
+      if (!newer(release.version, this.installed))
+        return this.publish("current");
+      this.release = release;
+      this.manifest = manifest.toString("utf8");
       this.publish("available");
     } catch {
       this.publish("checkFailed");
@@ -221,6 +300,9 @@ export class Updates {
       });
       signal.throwIfAborted();
       await rename(name + ".part", name + ".exe");
+      this.tried = false;
+      // Without the description only this session can install the file.
+      await this.savePending().catch(() => {});
       this.publish("ready");
     } catch {
       await rm(name + ".part", { force: true }).catch(() => {});
@@ -231,6 +313,19 @@ export class Updates {
   }
   get ready() {
     return ["ready", "installFailed"].includes(this.state.phase);
+  }
+  /**
+   * Installs what was downloaded before, once: after a failure the browser
+   * must open as usual.
+   * @returns true when the installer is running and the browser has to close
+   */
+  async installAtStart(launch: (file: string) => Promise<boolean>) {
+    if (!this.ready || !this.automatic || this.tried) return false;
+    this.tried = true;
+    await this.savePending();
+    let launched = false;
+    await this.install(async (file) => (launched = await launch(file)));
+    return launched;
   }
   async install(launch: (file: string) => Promise<boolean>) {
     const r = this.release;
