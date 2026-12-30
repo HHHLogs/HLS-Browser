@@ -159,6 +159,8 @@ test("the installer script is readable by NSIS on Windows", () => {
   assert.match(text, /File \/r "\.\.\\release\\HLS Browser-win32-x64\\\*"/);
 });
 test("the helper signs, builds and explains", (t) => {
+  if (process.platform !== "win32")
+    return t.skip("Requires Windows PowerShell and Windows APIs");
   const dir = fs.mkdtempSync(join(tmpdir(), "hls-sign-ps-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const marked = (from, name) => {

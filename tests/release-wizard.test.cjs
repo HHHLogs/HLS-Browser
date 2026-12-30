@@ -405,7 +405,9 @@ test("the log tells the story without secrets", async (t) => {
   await assert.rejects(build(w.office, w.root), /неожиданно/);
   assert.match(w.read("release/logs/" + name), /ERROR .*неожиданно/);
 });
-test("the real tools are complete", async () => {
+test("the real tools are complete", async (t) => {
+  if (process.platform !== "win32")
+    return t.skip("Requires Windows PowerShell and Windows APIs");
   const { office } = await load();
   const names =
     "ask say keys pickKey pickFolder dirty build programBuild kit inspect show sleep now github serverArchive";

@@ -9,6 +9,8 @@ const checkBatch = require("./batch.cjs");
 const server = join(__dirname, "../deploy/server");
 
 test("the helper installs, updates, removes and rolls back", (t) => {
+  if (process.platform !== "win32")
+    return t.skip("Requires Windows PowerShell and Windows APIs");
   const dir = mkdtempSync(join(tmpdir(), "hls-setup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   // Windows PowerShell reads Russian text only with a mark, as in the package.

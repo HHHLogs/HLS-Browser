@@ -229,6 +229,12 @@ async function run() {
     const rect = await ui(
       '(()=>{const {x,y,width,height}=$("#popup").getBoundingClientRect();return {x:Math.round(x),y:Math.round(y),width:Math.round(width),height:Math.round(height)}})()',
     );
+    assert.equal(
+      await ui(
+        'Array.from($("#popup").querySelectorAll("button")).filter(b=>b.textContent.includes("Новая папка для вкладок")).length',
+      ),
+      1,
+    );
     await capture(mode + "-menu", rect);
     key(w, "End");
     await wait("End", 'document.activeElement===$("#popup button:last-child")');

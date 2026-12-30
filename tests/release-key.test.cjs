@@ -92,7 +92,9 @@ test("the browser learns the public part only", async (t) => {
   assert.match(text, /export const updateKey = `-----BEGIN PUBLIC KEY-----/);
   assert.doesNotMatch(text, /PRIVATE/);
 });
-test("Windows itself encrypts and decrypts the key", async () => {
+test("Windows itself encrypts and decrypts the key", async (t) => {
+  if (process.platform !== "win32")
+    return t.skip("Requires Windows PowerShell and Windows APIs");
   const { windowsCipher } = await load();
   const data = Buffer.from("секрет");
   const hidden = windowsCipher.protect(data);

@@ -300,6 +300,8 @@ test("the menu gets a readable answer and a log is written", async (t) => {
   );
 });
 test("the real check of a signature trusts only Windows", async (t) => {
+  if (process.platform !== "win32")
+    return t.skip("Requires Windows PowerShell and Windows APIs");
   const { tools } = await load();
   // Part of Windows, signed by Microsoft inside the file.
   const signed = join(
@@ -314,6 +316,8 @@ test("the real check of a signature trusts only Windows", async (t) => {
   assert.equal(tools.publisher(plain), "");
 });
 test("real git and real zip work", async (t) => {
+  if (process.platform !== "win32")
+    return t.skip("Requires Windows PowerShell and Windows APIs");
   const { tools } = await load();
   const root = fs.mkdtempSync(join(tmpdir(), "hls-zip-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
