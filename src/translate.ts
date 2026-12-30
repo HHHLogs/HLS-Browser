@@ -22,6 +22,11 @@ class Translator {
   private count = 0;
   private timer?: NodeJS.Timeout;
   private serial = 0;
+  releaseIdle() {
+    if (this.count) return;
+    clearTimeout(this.timer);
+    this.release();
+  }
   private release() {
     const w = this.worker;
     this.worker = undefined;

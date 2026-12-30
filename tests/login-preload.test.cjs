@@ -146,6 +146,7 @@ test("only the main page of a protected site is watched", () => {
     [
       "login",
       { origin: "https://shop.example", login: "ann", secret: "secret1" },
+      true,
     ],
   ]);
   open("http:", "127.0.0.1");
@@ -158,4 +159,45 @@ test("only the main page of a protected site is watched", () => {
     open(...place);
     assert.equal(window.handlers.submit, undefined, place.join());
   }
+});
+
+test("Labels and autocomplete distinguish contact fields, registration and temporary codes", () => {
+  const { classify } = open("https:", "forms.example");
+  for (const [label, expected] of [
+    ["Имя", "first"],
+    ["Фамилия", "last"],
+    ["Электронная почта", "email"],
+    ["Телефон", "phone"],
+    ["Страна", "country"],
+    ["Город", "city"],
+    ["Адрес", "address"],
+    ["Почтовый индекс", "postal"],
+  ]) {
+    assert.equal(
+      classify(field("text", "", { labels: [{ textContent: label }] })),
+      expected,
+    );
+  }
+  for (const name of ["otp", "captcha", "sms", "verificationCode", "cvv"])
+    assert.equal(classify(field("password", "", { name })), "ignore");
+  assert.equal(
+    classify(field("password", "", { autocomplete: "new-password" })),
+    "new",
+  );
+  assert.equal(
+    classify(field("password", "", { ariaLabel: "Repeat password" })),
+    "repeat",
+  );
+  assert.equal(
+    read(
+      field("password", "secret-1", { autocomplete: "new-password" }),
+      field("password", "different", { autocomplete: "new-password" }),
+    ),
+    undefined,
+  );
+  assert.equal(
+    read(field("tel", "+10000000000"), field("password", "test-password"))
+      .login,
+    "+10000000000",
+  );
 });

@@ -28,6 +28,9 @@ export class Context {
   readonly session;
   // Unfinished requests that must not be interrupted by sleep: id, page.
   readonly busyRequests = new Map<number, number>();
+  // A completed request or download can make just its own page eligible.
+  // No per-page polling and no additional webRequest handlers.
+  readonly afterActivity = new Map<number, () => void>();
   readonly downloads;
   readonly network;
   fullscreen = new WeakMap<
@@ -136,17 +139,26 @@ export class Context {
       },
       profile,
       incognito,
-      (id) => this.busyRequests.delete(id),
+      (id) => {
+        const owner = this.busyRequests.get(id);
+        if (owner !== undefined) {
+          this.busyRequests.delete(id);
+          this.afterActivity.get(owner)?.();
+        }
+      },
     );
     s.setDevicePermissionHandler(() => false);
     s.setDownloadPath(app.getPath("downloads"));
     this.downloads = new Downloads(
       s,
       profile,
-      () => this.update("downloads"),
       this.shield,
       () => {
         for (const fn of this.listeners) fn("blockedDownload");
+      },
+      (id) => {
+        if (id) this.afterActivity.get(id)?.();
+        else for (const notify of this.afterActivity.values()) notify();
       },
     );
   }
@@ -170,6 +182,7 @@ export class Context {
   dispose() {
     if (this.incognito) {
       this.network.dispose();
+      this.afterActivity.clear();
       this.downloads.dispose();
       this.session.removeAllListeners("will-download");
       this.unshield();

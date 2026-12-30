@@ -3,9 +3,17 @@ import {
   createDecipheriv,
   randomBytes,
   randomUUID,
+  timingSafeEqual,
 } from "node:crypto";
 import { copyFile, readFile, writeFile, rename, rm } from "node:fs/promises";
 import type { WebContents } from "electron";
+import {
+  contact,
+  generatorDefaults,
+  generatorSettings,
+  type Personal,
+} from "./autofill-data";
+export { generatedPassword } from "./autofill-data";
 import { derive } from "./password-box";
 
 type Entry = { id: string; origin: string; login: string; secret: string };
@@ -19,11 +27,16 @@ export function loginOrigin(value: string) {
     ? url.origin
     : "";
 }
-export function generatedPassword() {
-  return randomBytes(21).toString("base64url") + "!";
+function emptyExtras() {
+  return {
+    profiles: [] as Personal[],
+    autofill: false,
+    contacts: true,
+    generator: generatorDefaults,
+  };
 }
-
-type Opened = { key: Buffer; salt: Buffer; data: Entry[] };
+type Extras = ReturnType<typeof emptyExtras>;
+type Opened = { key: Buffer; salt: Buffer; data: Entry[]; extras: Extras };
 async function decrypt(raw: Buffer, master: string): Promise<Opened> {
   if (
     !raw.subarray(0, 5).equals(version) ||
@@ -42,9 +55,21 @@ async function decrypt(raw: Buffer, master: string): Promise<Opened> {
       cipher.final(),
     ]);
     try {
-      const data = JSON.parse(text.toString());
+      const decoded = JSON.parse(text.toString());
+      // The original encrypted payload was a bare array.
+      const data = Array.isArray(decoded) ? decoded : decoded.entries;
+      const extras = emptyExtras();
+      if (!Array.isArray(decoded)) {
+        extras.profiles = decoded.profiles.map((p: Personal) => {
+          if (typeof p.id !== "string") throw Error("profile");
+          return { ...contact(p), id: p.id };
+        });
+        extras.autofill = decoded.autofill === true;
+        extras.contacts = decoded.contacts === true;
+        extras.generator = generatorSettings(decoded.generator);
+      }
       if (!Array.isArray(data)) throw Error("invalid");
-      return { key, salt, data };
+      return { key, salt, data, extras };
     } finally {
       text.fill(0);
     }
@@ -55,9 +80,12 @@ async function decrypt(raw: Buffer, master: string): Promise<Opened> {
 }
 // A copy may come from another computer and have another master password.
 export async function readVault(file: string, master: string) {
-  const { key, data } = await decrypt(await readFile(file), master);
+  return (await readBackup(file, master)).data;
+}
+export async function readBackup(file: string, master: string) {
+  const { key, data, extras } = await decrypt(await readFile(file), master);
   key.fill(0);
-  return data;
+  return { data, profiles: extras.profiles };
 }
 // A record in the form it is stored in, or nothing when it is not usable.
 function checked(input: Partial<Entry>) {
@@ -81,6 +109,7 @@ export class Vault {
   private key?: Buffer;
   private salt?: Buffer;
   private entries: Entry[] = [];
+  private extras = emptyExtras();
   private timer?: NodeJS.Timeout;
   private epoch = 0;
   private busy = false;
@@ -103,6 +132,7 @@ export class Vault {
     this.key = undefined;
     this.salt = undefined;
     this.entries = [];
+    this.extras = emptyExtras();
     this.owner = undefined;
     if (old !== undefined) this.expired(old);
   }
@@ -112,6 +142,62 @@ export class Vault {
   private assert(id: number) {
     if (!this.open(id)) throw Error("locked");
     this.touch();
+  }
+  async verify(id: number, master: string) {
+    this.assert(id);
+    if (this.busy) throw Error("busy");
+    this.busy = true;
+    const epoch = this.epoch;
+    let candidate: Buffer | undefined;
+    try {
+      candidate = await derive(master, this.salt!);
+      return (
+        epoch === this.epoch &&
+        this.open(id) &&
+        timingSafeEqual(this.key!, candidate)
+      );
+    } finally {
+      candidate?.fill(0);
+      this.busy = false;
+    }
+  }
+  canFill(id: number) {
+    return this.open(id) && this.extras.autofill;
+  }
+  options(id: number) {
+    this.assert(id);
+    return structuredClone(this.extras);
+  }
+  accounts(id: number, origin: string) {
+    if (!this.open(id)) return [];
+    return this.entries
+      .filter((e) => e.origin === origin)
+      .map(({ id, login }) => ({ id, login }));
+  }
+  async configure(
+    id: number,
+    action: "preferences" | "profile" | "removeProfile",
+    input: Record<string, unknown>,
+  ) {
+    this.assert(id);
+    if (this.busy) throw Error("busy");
+    const extras = { ...this.extras };
+    if (action === "preferences") {
+      extras.generator = generatorSettings(input.generator);
+      extras.autofill = input.autofill === true;
+      extras.contacts = input.contacts === true;
+    } else {
+      const existing = extras.profiles.find((p) => p.id === input.id);
+      if ((input.id || action === "removeProfile") && !existing)
+        throw Error("missing");
+      extras.profiles = extras.profiles.filter((p) => p !== existing);
+      if (action === "profile") {
+        const item = contact(input);
+        if (extras.profiles.length >= 100) throw Error("capacity");
+        extras.profiles.push({ ...item, id: existing?.id ?? randomUUID() });
+      }
+    }
+    await this.replace(id, this.entries, extras);
   }
   list(id: number) {
     this.assert(id);
@@ -139,13 +225,19 @@ export class Vault {
     try {
       const fresh = randomBytes(16);
       const opened: Opened = create
-        ? { salt: fresh, key: await derive(master, fresh), data: [] }
+        ? {
+            salt: fresh,
+            key: await derive(master, fresh),
+            data: [],
+            extras: emptyExtras(),
+          }
         : await decrypt(await readFile(this.file), master);
       const { data } = opened;
       key = opened.key;
       if (epoch !== this.epoch) throw Error("locked");
       this.key = key;
       this.salt = opened.salt;
+      this.extras = opened.extras;
       if (create) await this.write(data, true);
       if (epoch !== this.epoch) throw Error("locked");
       this.entries = data;
@@ -173,13 +265,22 @@ export class Vault {
         throw Error("origin");
       const item = checked({ ...input, secret: input.secret || prior?.secret });
       if (!item) throw Error("invalid");
+      if (
+        entries.some((e) => e.origin === item.origin && e.login === item.login)
+      )
+        throw Error("duplicate");
       entries.push({ id: prior?.id ?? randomUUID(), ...item });
     }
     await this.replace(id, entries);
   }
   // Many records at once. One that differs from the stored password replaces
   // it only when the user has just signed in with it.
-  async add(id: number, items: Partial<Entry>[], replace = false) {
+  async add(
+    id: number,
+    items: Partial<Entry>[],
+    replace = false,
+    profiles: Personal[] = [],
+  ) {
     this.assert(id);
     if (this.busy) throw Error("busy");
     const result = { added: 0, same: 0, different: 0 };
@@ -200,29 +301,42 @@ export class Vault {
         places.set(name(item), place);
       }
     }
-    await this.replace(id, entries);
+    const extras = { ...this.extras, profiles: [...this.extras.profiles] };
+    for (const profile of profiles) {
+      const item = contact(profile);
+      if (
+        extras.profiles.some(
+          (p) => JSON.stringify(contact(p)) === JSON.stringify(item),
+        )
+      )
+        continue;
+      if (extras.profiles.length >= 100) throw Error("capacity");
+      extras.profiles.push({ ...item, id: randomUUID() });
+    }
+    await this.replace(id, entries, extras);
     return result;
   }
   // The copy is the same encrypted file.
   async copyTo(target: string) {
     await copyFile(this.file, target);
   }
-  private async replace(id: number, entries: Entry[]) {
+  private async replace(id: number, entries: Entry[], extras = this.extras) {
     this.busy = true;
     try {
-      await this.write(entries, false);
+      await this.write(entries, false, extras);
       this.assert(id);
       this.entries = entries;
+      this.extras = extras;
     } finally {
       this.busy = false;
     }
   }
-  private async write(data: Entry[], create: boolean) {
+  private async write(data: Entry[], create: boolean, extras = this.extras) {
     const iv = randomBytes(12),
       cipher = createCipheriv("aes-256-gcm", this.key!, iv);
     cipher.setAAD(version);
     const body = Buffer.concat([
-      cipher.update(JSON.stringify(data), "utf8"),
+      cipher.update(JSON.stringify({ entries: data, ...extras }), "utf8"),
       cipher.final(),
     ]);
     const output = Buffer.concat([
@@ -259,14 +373,18 @@ export async function fillLogin(page: WebContents, entry: Entry) {
     {
       code: `(({origin,login,secret})=>{
  if(location.origin!==origin||window!==top||!isSecureContext)return false;
- const usable=e=>e instanceof HTMLInputElement&&!e.disabled&&!e.readOnly&&e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+ const usable=e=>{
+ if(!(e instanceof HTMLInputElement)||e.disabled||e.readOnly||e.closest('[hidden],[inert],[aria-hidden=true],fieldset:disabled')||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+ const r=e.getBoundingClientRect();
+ return r.width>=8&&r.height>=8&&!/one-time-code|cc-|otp|captcha|passcode|verification|cvv|cvc|2fa|однораз|sms/i.test([e.autocomplete,e.name,e.id,e.placeholder,e.ariaLabel].join(" "));
+ };
  const pass=Array.from(document.querySelectorAll('input[type=password]')).filter(usable);
- if(pass.length!==1||pass[0].autocomplete==='new-password')return false;
+ if(pass.length!==1||/new-password/.test(pass[0].autocomplete))return false;
  const pwd=pass[0],form=pwd.form;
  if(!form||new URL(form.action).origin!==origin||form.method!=='post')return false;
  const fields=Array.from(form.elements);
- if(fields.some(e=>e.hasAttribute("formaction")&&new URL(e.formAction).origin!==origin))return false;
- const user=fields.find(e=>usable(e)&&e.autocomplete==="username")||fields.find(e=>usable(e)&&["text","email","tel"].includes(e.type));
+ if(fields.some(e=>e.hasAttribute("formmethod")&&e.formMethod!=="post"||e.hasAttribute("formaction")&&new URL(e.formAction).origin!==origin))return false;
+ const user=fields.find(e=>usable(e)&&["text","email","tel"].includes(e.type)&&e.autocomplete==="username")||fields.find(e=>usable(e)&&["text","email","tel"].includes(e.type));
  if(!user||user===pwd)return false;
  user.value=login;pwd.value=secret;
  for(const el of [user,pwd])for(const event of ["input","change"])el.dispatchEvent(new Event(event,{bubbles:true}));

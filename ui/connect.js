@@ -494,7 +494,13 @@ function monitorConnect(key) {
   if (key !== undefined) monitoring = key === "smart";
   clearInterval(sampleTimer);
   sampleTimer = undefined;
-  if (effects.deep || !monitoring || document.hidden || !state?.connect.enabled)
+  if (
+    effects.deep ||
+    effects.background ||
+    !monitoring ||
+    document.hidden ||
+    !state?.connect.enabled
+  )
     return;
   send("serviceSamples");
   if (!state.settings.turboMode)

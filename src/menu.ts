@@ -14,7 +14,7 @@ export interface MenuItem {
   click?: () => void;
 }
 type Position = { x: number; y: number; right?: boolean };
-type Appearance = {
+export type Appearance = {
   theme: string;
   turbo: boolean;
   language: string;

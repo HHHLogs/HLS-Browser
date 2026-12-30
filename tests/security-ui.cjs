@@ -144,23 +144,33 @@ app
       const before = visits;
       await go(url);
       await until(() => visits > before, "protected visit");
-      await ui('window.hls.send("authorities")');
-      // Windows needs 3–17 seconds here on a busy computer. The browser gives
-      // it 60 and then says that it failed.
-      await until(
-        async () => {
-          if (
-            await ui(
-              'document.querySelector("output").textContent.includes("хранилище Windows")',
+      if (process.platform === "win32") {
+        await ui('window.hls.send("authorities")');
+        // Windows needs 3–17 seconds here on a busy computer. The browser gives
+        // it 60 and then says that it failed.
+        await until(
+          async () => {
+            if (
+              await ui(
+                'document.querySelector("output").textContent.includes("хранилище Windows")',
+              )
             )
-          )
-            throw Error("The browser could not read the Windows store");
-          return ui("securityReport?.checked");
-        },
-        "Windows certificates",
-        900,
-      );
-      await shot("security-windows");
+              throw Error("The browser could not read the Windows store");
+            return ui("securityReport?.checked");
+          },
+          "Windows certificates",
+          900,
+        );
+        await shot("security-windows");
+      } else {
+        // readRoots intentionally returns [] on non-Windows hosts. The
+        // assertion for the protected site below still runs everywhere.
+        assert.deepEqual(
+          await require("../dist/windows-roots").readRoots(),
+          [],
+        );
+        console.log("SKIP Windows certificate store (non-Windows host)");
+      }
       server.setSecureContext(forged);
       const served = visits;
       await go(url + "login");

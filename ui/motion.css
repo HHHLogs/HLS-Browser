@@ -48,3 +48,11 @@
     }
   }
 }
+
+/* Chromium may leave the window visible when the workstation locks. */
+:root[data-resting] *,
+:root[data-resting] *::before,
+:root[data-resting] *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}

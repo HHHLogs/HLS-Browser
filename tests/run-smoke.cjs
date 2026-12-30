@@ -7,18 +7,40 @@ const path = require("node:path");
 const covered = "--disable-backgrounding-occluded-windows";
 // The checks never ask the internet for fresh protection lists.
 const quiet = "--disable-background-networking";
-function run(script, phases) {
+// These synthetic names are mapped to the loopback fixture or ~NOTFOUND by
+// their test, so an inherited HTTP proxy must never receive their requests.
+function environment(phase) {
+  const names =
+    phase === "plain"
+      ? "plain.test,typed.test,strict.test,free.test"
+      : phase === "dns"
+        ? "office.test"
+        : "";
+  if (!names) return process.env;
+  const env = { ...process.env };
+  for (const key of ["no_proxy", "NO_PROXY"])
+    env[key] = [env[key], names].filter(Boolean).join(",");
+  return env;
+}
+function run(script, phases, timeout = 160000) {
   const root = mkdtempSync(path.join(tmpdir(), "hls-test-"));
   try {
     for (const phase of phases) {
       const child = spawnSync(
         require("electron"),
-        [script, root, phase, covered, quiet],
+        [
+          script,
+          root,
+          phase,
+          ...(script === "tests/power-bench.cjs" ? [] : [covered]),
+          quiet,
+        ],
         {
           stdio: "inherit",
+          env: environment(phase),
           // Only against a hang: every step inside has a limit of its own.
           // On a busy computer an ordinary launch takes up to 72 seconds.
-          timeout: 160000,
+          timeout,
         },
       );
       if (child.error) throw child.error;
@@ -32,6 +54,25 @@ function run(script, phases) {
       retryDelay: 200,
     });
   }
+}
+if (process.argv.includes("--power")) {
+  const seconds = Math.min(
+    600,
+    Math.max(3, Number(process.env.HLS_SAMPLE) || 35),
+  );
+  const spans = process.env.HLS_STEADY ? 4 : 2;
+  const timeout = 300000 + Math.ceil(seconds * spans * 1000);
+  if (process.argv.includes("--compare"))
+    run("tests/power-bench.cjs", ["reference"], timeout);
+  run("tests/power-bench.cjs", ["power"], timeout);
+  process.exit(0);
+}
+if (process.argv.includes("--background")) {
+  run("tests/background-ui.cjs", ["persistence"]);
+  run("tests/idle-activity.cjs", ["activity"]);
+  run("tests/download-ui.cjs", ["downloads"]);
+  run("tests/download-modes.cjs", ["modes"]);
+  process.exit(0);
 }
 if (process.argv.includes("--tray")) {
   run("tests/tray.cjs", ["tray"]);

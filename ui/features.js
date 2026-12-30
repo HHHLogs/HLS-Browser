@@ -181,6 +181,7 @@ function featurePanel(info) {
     body.replaceChildren();
     message.textContent = "";
     entries = [];
+    options = revealed = null;
     pass = null;
     if (state.incognito && !info.created) {
       body.append(note("Создайте хранилище в обычном окне"));
@@ -201,7 +202,11 @@ function featurePanel(info) {
       ...(info.saving
         ? [
             note(
-              tr("После входа будет сохранён пароль:") +
+              tr(
+                info.saving.contact
+                  ? "Сохранить контактные данные"
+                  : "После входа будет сохранён пароль:",
+              ) +
                 " " +
                 info.saving.origin +
                 " · " +
@@ -319,6 +324,142 @@ function featurePanel(info) {
     body.append(form);
     master.focus();
   }
+  let options, revealed;
+  const labels = {
+    first: "Имя",
+    last: "Фамилия",
+    email: "Электронная почта",
+    phone: "Телефон",
+    country: "Страна",
+    city: "Город",
+    address: "Адрес",
+    postal: "Почтовый индекс",
+  };
+  function profileEditor(item = {}) {
+    body.replaceChildren();
+    const form = el("form");
+    const inputs = {};
+    for (const [key, label] of Object.entries(labels)) {
+      const node = field(
+        label,
+        key === "email" ? "email" : key === "phone" ? "tel" : "text",
+        item[key] || "",
+      );
+      node.maxLength = 320;
+      inputs[key] = node;
+      form.append(node);
+    }
+    const save = action("Сохранить", null, "primary");
+    save.type = "submit";
+    form.append(group(action("Отмена", autofill), save));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const profile = { id: item.id };
+      for (const [key, node] of Object.entries(inputs))
+        profile[key] = node.value.trim();
+      send("vault", "profile", profile);
+    };
+    body.append(el("strong", "HLS Autofill"), form);
+    inputs.first.focus();
+  }
+  function autofill() {
+    message.textContent = "";
+    body.replaceChildren(
+      group(action("Назад", list), el("strong", "HLS Autofill")),
+    );
+    const form = el("form");
+    const checks = {};
+    function toggle(key, label, value) {
+      const checkbox = field(label, "checkbox");
+      checkbox.checked = value;
+      checks[key] = checkbox;
+      form.append(setting(label, checkbox));
+    }
+    toggle(
+      "autofill",
+      "Предлагать заполнение при выборе поля",
+      options.autofill,
+    );
+    form.append(
+      note(
+        "После закрытия панели Vault доступен в этом окне до 3 минут бездействия. На странице входа с одним аккаунтом нажатие на поле заполнит форму.",
+      ),
+    );
+    toggle("contacts", "Предлагать контакты и их сохранение", options.contacts);
+    const length = field("Длина пароля", "number", options.generator.length);
+    length.min = 12;
+    length.max = 128;
+    length.required = true;
+    form.append(
+      el("strong", tr("Генератор паролей")),
+      setting("Длина пароля", length),
+    );
+    const groups = {
+      lower: "Строчные буквы",
+      upper: "Заглавные буквы",
+      digits: "Цифры",
+      symbols: "Спецсимволы",
+    };
+    for (const [key, label] of Object.entries(groups))
+      toggle(key, label, options.generator[key]);
+    const save = action("Сохранить настройки", null, "primary");
+    save.type = "submit";
+    form.append(save);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const generator = { length: length.valueAsNumber };
+      for (const key of Object.keys(groups))
+        generator[key] = checks[key].checked;
+      if (!Object.keys(groups).some((k) => generator[k])) {
+        message.textContent = tr("Выберите набор символов");
+        return;
+      }
+      send("vault", "preferences", {
+        generator,
+        autofill: checks.autofill.checked,
+        contacts: checks.contacts.checked,
+      });
+    };
+    body.append(
+      form,
+      el("strong", tr("Профили")),
+      action("Добавить профиль", () => profileEditor()),
+    );
+    for (const profile of options.profiles) {
+      const row = el("div", null, "vault-entry");
+      const summary = Object.keys(labels)
+        .map((k) => profile[k])
+        .filter(Boolean)
+        .join(" · ");
+      row.append(
+        el("div", summary),
+        group(
+          small("pencil", "Изменить", () => profileEditor(profile)),
+          small("trash-2", "Удалить", () => {
+            row.replaceChildren(
+              el("span", summary),
+              action("Отмена", autofill),
+              action("Удалить профиль", () =>
+                send("vault", "removeProfile", { id: profile.id }),
+              ),
+            );
+          }),
+        ),
+      );
+      body.append(row);
+    }
+    if (options.never.length)
+      body.append(el("strong", tr("Сохранение отключено")));
+    for (const origin of options.never) {
+      const row = el("div", null, "vault-entry");
+      row.append(
+        el("span", origin),
+        action("Разрешить", () => send("vault", "allowSaving", origin)),
+      );
+      body.append(row);
+    }
+    checks.autofill.focus();
+  }
   function list() {
     message.textContent = "";
     body.replaceChildren();
@@ -336,7 +477,10 @@ function featurePanel(info) {
       );
     else
       body.append(
-        action("Добавить запись", () => editor(), "primary"),
+        group(
+          action("Добавить запись", () => editor(), "primary"),
+          action("HLS Autofill", autofill),
+        ),
         group(
           action("Импорт паролей из файла", () => send("vault", "import")),
           action("Сохранить копию", () => send("vault", "backup")),
@@ -345,7 +489,27 @@ function featurePanel(info) {
       );
     if (imported) body.append(summary());
     body.append(results);
+    function authorize(actionName, item, ops) {
+      if (!options?.autofill && !options?.resumed)
+        return send("vault", actionName, item.id);
+      const form = el("form"),
+        master = field("Мастер-пароль", "password");
+      master.required = true;
+      const confirm = action("Подтвердить", null, "primary");
+      confirm.type = "submit";
+      form.append(master, group(action("Отмена", filter), confirm));
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        send("vault", actionName, { id: item.id, master: master.value });
+        master.value = "";
+        ops.replaceChildren(...original);
+      };
+      const original = Array.from(ops.children);
+      ops.replaceChildren(form);
+      master.focus();
+    }
     function filter() {
+      revealed = null;
       results.replaceChildren();
       for (const item of entries) {
         if (
@@ -356,7 +520,15 @@ function featurePanel(info) {
           continue;
         const r = el("div", null, "vault-entry"),
           head = el("div");
-        head.append(el("strong", item.origin), el("div", item.login));
+        head.append(
+          group(
+            siteIcon({ url: item.origin, id: "site" }),
+            el("strong", item.origin),
+          ),
+          el("div", item.login),
+        );
+        const mask = el("div", "••••••••", "vault-mask");
+        head.append(mask);
         if (item.reused) head.append(note("Повторяющийся пароль"));
         const ops = group();
         if (item.origin === origin)
@@ -369,7 +541,22 @@ function featurePanel(info) {
           );
         if (!state.incognito)
           ops.append(
-            small("copy", "Копировать", () => send("vault", "copy", item.id)),
+            small("eye", "Показать пароль", () => {
+              const wasOpen =
+                revealed?.node === mask && mask.textContent !== "••••••••";
+              if (revealed) revealed.node.textContent = "••••••••";
+              revealed = null;
+              if (!wasOpen) {
+                revealed = { node: mask, id: item.id };
+                authorize("show", item, ops);
+              }
+            }),
+            small("copy", "Копировать логин", () =>
+              send("vault", "copyLogin", item.id),
+            ),
+            small("key-round", "Копировать пароль", () =>
+              authorize("copy", item, ops),
+            ),
             small("pencil", "Изменить", () => editor(item)),
             small("trash-2", "Удалить", () => {
               ops.replaceChildren(
@@ -522,11 +709,26 @@ function featurePanel(info) {
     dismiss,
     receive(topic, data) {
       if (topic === "vaultLocked" && name === "vault") lock();
-      else if (topic === "vaultMessage") message.textContent = tr(data);
+      else if (topic === "vaultOptions") options = data;
+      else if (
+        topic === "vaultReveal" &&
+        revealed?.id === data.id &&
+        revealed.node.isConnected
+      ) {
+        const target = revealed;
+        target.node.textContent = data.secret;
+        setTimeout(() => {
+          if (revealed === target) {
+            target.node.textContent = "••••••••";
+            revealed = null;
+          }
+        }, 10000);
+      } else if (topic === "vaultMessage") message.textContent = tr(data);
       else if (topic === "vaultImported") imported = data;
       else if (topic === "vaultCopy") restore(data);
       else if (topic === "vaultList") {
         info.created = true;
+        info.saving = null;
         entries = data;
         list();
       } else if (topic === "generated" && pass) {

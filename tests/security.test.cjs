@@ -244,7 +244,7 @@ test("idle tabs require opt-in, an eligible GET, no capture, no user activity an
   const p = new Profile();
   const ctx = {
     profile: p,
-    downloads: { summary: { count: 0 } },
+    downloads: { protects: () => false },
     network: { recovery: { cancel() {} } },
   };
   const tabs = new Tabs(

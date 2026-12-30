@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru" class="transfer-surface" data-personal>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>HLS</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="light.css" />
+    <link rel="stylesheet" href="night.css" />
+    <link rel="stylesheet" href="pixel.css" />
+    <link rel="stylesheet" href="personal.css" />
+    <link rel="stylesheet" href="download-bubble.css" />
+  </head>
+  <body>
+    <section role="dialog" aria-labelledby="title">
+      <header>
+        <svg><use href="generated/icons.svg#download" /></svg
+        ><strong id="title"></strong
+        ><button id="close">
+          <svg><use href="generated/icons.svg#x" /></svg>
+        </button>
+      </header>
+      <main></main>
+      <button id="all">
+        <span></span><kbd>Ctrl+J</kbd
+        ><svg><use href="generated/icons.svg#chevron-right" /></svg>
+      </button>
+    </section>
+    <template>
+      <article>
+        <div>
+          <bdi></bdi
+          ><button>
+            <svg><use /></svg></button
+          ><button>
+            <svg><use /></svg>
+          </button>
+        </div>
+        <progress></progress>
+        <div class="stats">
+          <span class="bytes"></span><span class="percent"></span>
+        </div>
+        <div class="stats">
+          <span class="speed"></span><span class="eta"></span>
+        </div>
+      </article>
+    </template>
+    <script src="generated/locale.js"></script>
+    <script src="locale.js"></script>
+    <script src="downloads.js"></script>
+    <script src="download-bubble.js"></script>
+  </body>
+</html>

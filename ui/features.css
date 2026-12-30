@@ -353,3 +353,45 @@
 [data-turbo] .sleep-bed {
   filter: none;
 }
+#offer-icon,
+#offer-mask:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#offer-icon > *,
+#offer-mask svg,
+.vault-entry .site {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+#offer-mask {
+  max-width: min(18vw, 220px);
+  overflow: auto;
+  scrollbar-width: none;
+}
+#offer-mask[hidden] {
+  display: none;
+}
+.vault-mask {
+  color: var(--muted);
+  user-select: text;
+  white-space: pre-wrap;
+}
+#feature .vault-entry > div {
+  max-width: 100%;
+  min-width: 0;
+}
+#feature .tool-setting input[type="number"] {
+  width: 90px;
+}
+@media (max-width: 950px) {
+  #offer button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  #offer {
+    gap: 4px;
+  }
+}

@@ -1,3 +1,5 @@
+import type { Personal } from "./autofill-data";
+import { forgetAccount, type Offer, type LoginMemory } from "./login-offers";
 import { existsSync } from "node:fs";
 import type { WebContents } from "electron";
 import { web } from "./navigation";
@@ -13,7 +15,7 @@ import {
   fillLogin,
   generatedPassword,
   loginOrigin,
-  readVault,
+  readBackup,
   type Vault,
 } from "./vault";
 
@@ -41,7 +43,11 @@ export interface ToolHost {
     covered: boolean;
     layout(): void;
   };
-  readonly ctx: { readonly incognito: boolean; readonly shield: Shield };
+  readonly ctx: {
+    readonly incognito: boolean;
+    readonly shield: Shield;
+    readonly profile?: { logins: LoginMemory; schedule(): void };
+  };
   // A question, an editor or sleep has the window already.
   readonly occupied: boolean;
   makeRoom(): void;
@@ -60,13 +66,16 @@ type Tool = {
   url?: string;
   selection: string;
   // Waits for the master password.
-  saving?: Login;
+  saving?: Offer;
+  resumed?: boolean;
   // Files chosen by the user while this tool is open.
   copy?: string;
   imported?: string;
 };
 const largest = 20 * 1024 * 1024;
 const failures: Record<string, string> = {
+  confirm: "Проверьте мастер-пароль",
+  duplicate: "Такой логин уже сохранён для этого сайта",
   zip: "Это архив. Распакуйте его и выберите файл с паролями из него.",
   text: "Это не файл с паролями",
   format: "В файле нет столбцов с адресом, логином и паролем",
@@ -100,17 +109,21 @@ export class ToolDesk {
   }
   close() {
     if (!this.tool) return;
-    if (this.tool.name === "vault") this.vault.lock(this.host.win.id);
+    if (
+      this.tool.name === "vault" &&
+      (this.host.ctx.incognito || !this.vault.canFill(this.host.win.id))
+    )
+      this.vault.lock(this.host.win.id);
     this.tool = undefined;
     this.host.send("toolDismiss");
     this.host.tabs.covered = false;
     this.host.tabs.layout();
   }
   // The user agreed to keep the password of a sign-in.
-  save(login: Login) {
+  save(login: Offer) {
     return this.open("vault", "", login);
   }
-  async open(name: unknown, selection: unknown = "", saving?: Login) {
+  async open(name: unknown, selection: unknown = "", saving?: Offer) {
     this.close();
     const { host } = this;
     if (
@@ -145,8 +158,18 @@ export class ToolDesk {
       counts: host.ctx.shield.counts,
       translated: t.translation?.translated,
       selected: !!tool.selection,
-      saving: saving && { origin: saving.origin, login: saving.login },
+      saving: saving && {
+        origin: saving.origin,
+        login: saving.login,
+        ...(saving.profile ? { contact: true } : {}),
+      },
     });
+    if (
+      name === "vault" &&
+      this.vault.canFill(host.win.id) &&
+      !host.ctx.incognito
+    )
+      await this.vaultCommand("resume", null);
     if (name === "translate" && w) {
       const from = tool.selection
         ? language(tool.selection)
@@ -163,6 +186,12 @@ export class ToolDesk {
       if (!(await this.vaultStep(action, value, tool))) return;
       if (this.tool !== tool || !vault.open(id)) return;
       const here = loginOrigin(tool.url ?? "");
+      if (!host.ctx.incognito)
+        host.send("vaultOptions", {
+          ...vault.options(id),
+          resumed: tool.resumed,
+          never: host.ctx.profile?.logins.never ?? [],
+        });
       host.send(
         "vaultList",
         vault.list(id).filter((e) => !host.ctx.incognito || e.origin === here),
@@ -189,15 +218,31 @@ export class ToolDesk {
     const { host, vault } = this,
       { saving } = tool;
     if (!saving) return;
-    tool.saving = undefined;
+    if (host.ctx.incognito) throw Error("private");
+    if (saving.profile) {
+      await vault.configure(host.win.id, "profile", { ...saving.profile });
+      tool.saving = undefined;
+      host.send("vaultOptions", {
+        ...vault.options(host.win.id),
+        resumed: tool.resumed,
+        never: host.ctx.profile?.logins.never ?? [],
+      });
+      host.send("vaultMessage", "Профиль сохранён");
+      return;
+    }
     await vault.add(host.win.id, [saving], true);
+    tool.saving = undefined;
     host.rememberLogin(saving.origin, saving.login);
     host.send("vaultList", vault.list(host.win.id));
     host.send("vaultMessage", "Пароль сохранён");
   }
-  private async take(items: Login[], details: Record<string, unknown>) {
+  private async take(
+    items: Login[],
+    details: Record<string, unknown>,
+    profiles: Personal[] = [],
+  ) {
     const { host, vault } = this;
-    const result = await vault.add(host.win.id, items);
+    const result = await vault.add(host.win.id, items, false, profiles);
     for (const { origin, login } of items) host.rememberLogin(origin, login);
     host.send("vaultImported", { ...result, ...details });
     return true;
@@ -207,9 +252,53 @@ export class ToolDesk {
     const { host, vault } = this,
       id = host.win.id,
       secret = host.ctx.incognito;
+    if (
+      (action === "show" || action === "copy") &&
+      (tool.resumed || vault.canFill(id))
+    ) {
+      if (
+        secret ||
+        !record(value) ||
+        typeof value.master !== "string" ||
+        !(await vault.verify(id, value.master))
+      )
+        throw Error("confirm");
+      if (this.tool !== tool) return false;
+      value = value.id;
+    }
     switch (action) {
+      case "resume":
+        tool.resumed = !secret && vault.canFill(id);
+        return tool.resumed;
+      case "preferences":
+      case "profile":
+      case "removeProfile":
+        if (secret || !record(value)) throw Error("private");
+        await vault.configure(id, action, value);
+        return true;
+      case "allowSaving": {
+        if (secret || !vault.open(id) || !host.ctx.profile)
+          throw Error("locked");
+        const { logins } = host.ctx.profile;
+        logins.never = logins.never.filter((o) => o !== value);
+        host.ctx.profile.schedule();
+        return true;
+      }
+      case "show":
+        if (secret) throw Error("private");
+        host.send("vaultReveal", {
+          id: value,
+          secret: vault.entry(id, String(value)).secret,
+        });
+        return false;
+      case "copyLogin":
+        if (secret) throw Error("private");
+        await this.secrets.copy(vault.entry(id, String(value)).login);
+        host.send("vaultMessage", "Логин скопирован на 30 секунд");
+        return false;
       case "unlock":
         await vault.unlock(id, String(value), false);
+        tool.resumed = false;
         return true;
       case "create":
         if (secret) return false;
@@ -218,7 +307,18 @@ export class ToolDesk {
       case "save":
       case "delete":
         if (secret || !record(value)) throw Error("private");
+        const prior = value.id ? vault.entry(id, String(value.id)) : undefined;
         await vault.update(id, value, action === "delete");
+        if (prior && host.ctx.profile) {
+          forgetAccount(host.ctx.profile.logins, prior.origin, prior.login);
+          host.ctx.profile.schedule();
+        }
+        if (
+          action === "save" &&
+          typeof value.origin === "string" &&
+          typeof value.login === "string"
+        )
+          host.rememberLogin(loginOrigin(value.origin), value.login);
         return true;
       case "import": {
         if (secret || !vault.open(id)) throw Error("private");
@@ -255,12 +355,15 @@ export class ToolDesk {
         return false;
       case "restore":
         if (secret || !tool.copy) throw Error("private");
-        return this.take(await readVault(tool.copy, String(value)), {
-          skipped: 0,
-        });
+        const backup = await readBackup(tool.copy, String(value));
+        if (this.tool !== tool) return false;
+        return this.take(backup.data, { skipped: 0 }, backup.profiles);
       case "generate":
         if (vault.open(id) && !secret)
-          host.send("generated", generatedPassword());
+          host.send(
+            "generated",
+            generatedPassword(vault.options(id).generator),
+          );
         return false;
       case "copy":
         if (secret) throw Error("private");

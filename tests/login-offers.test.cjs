@@ -91,3 +91,18 @@ test("the stored memory is checked", () => {
   );
   assert.deepEqual(loginMemory({ known: "x" }), { known: [], never: [] });
 });
+
+test("navigation offers are inaccessible until the destination confirms", () => {
+  const { offers, notice } = setup();
+  notice();
+  offers.defer(1);
+  assert.equal(offers.waiting(1), undefined);
+  assert.equal(offers.preview(1), undefined);
+  assert.equal(offers.take(1), undefined);
+  offers.resolve(1, false);
+  assert.equal(offers.pendingOrigin(1), undefined);
+  notice();
+  offers.defer(1);
+  offers.resolve(1, true);
+  assert.deepEqual(offers.take(1), entry);
+});

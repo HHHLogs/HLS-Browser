@@ -56,6 +56,7 @@ export const defaults = {
   blockTrackers: true,
   blockCookies: true,
   smartSleep: true,
+  persistence: true,
   deepSleepAll: false,
   sleepMinutes: 15,
   sleepExcept: "",
@@ -181,6 +182,7 @@ export function change(settings: Settings, key: string, value: unknown) {
       key === "compact" ||
       key === "collapsed" ||
       key === "smartSleep" ||
+      key === "persistence" ||
       key === "deepSleepAll" ||
       key === "adblock" ||
       key === "blockTrackers" ||
@@ -293,6 +295,9 @@ export class Profile {
         this.siteZoom[origin] = percent;
     }
     this.transfers = clean.transfers(data.transfers);
+  }
+  setResting(value: boolean) {
+    this.storage.setResting(value);
   }
   schedule(scope?: string) {
     if (scope) this.dirty.add(scope);

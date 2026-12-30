@@ -166,7 +166,16 @@
       >
         <i data-icon="arrow-up"></i><span></span>
       </button>
-      <button id="download-progress" hidden aria-label="Загрузки"></button>
+      <button
+        id="download-toggle"
+        hidden
+        aria-expanded="false"
+        aria-haspopup="dialog"
+        aria-label="Загрузки"
+      >
+        <i id="download-glyph"></i>
+        <span id="download-progress" hidden></span>
+      </button>
       <button id="bookmark" title="Закладка (Ctrl+D)"></button>
       <button
         data-action="menu"
@@ -261,7 +270,9 @@
       </div>
     </aside>
     <div id="offer" role="status" hidden>
+      <div id="offer-icon"></div>
       <span class="truncate"></span>
+      <button id="offer-mask" data-action="offerReveal"></button>
       <button class="primary" data-action="offerSave"></button>
       <button data-action="offerLater"></button>
       <button data-action="offerNever"></button>

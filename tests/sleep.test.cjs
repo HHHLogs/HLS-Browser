@@ -46,7 +46,7 @@ function setup({
   ])
     page[name] = () => !!flags[name];
   const ctx = {
-    downloads: { summary: { count: 0 } },
+    downloads: { protects: () => false },
     busyRequests: new Map(),
     profile: { grants, settings: { sleepExcept: except } },
   };
@@ -87,7 +87,7 @@ test("work, calls and permissions of the owner keep a page awake", async () => {
   await awake({}, ({ page }) => (page.answer = true));
   await awake({}, ({ page }) => (page.answer = Error("no answer")));
   await awake({}, ({ page }) => page.emit("media-started-playing"));
-  await awake({}, ({ ctx }) => (ctx.downloads.summary.count = 1));
+  await awake({}, ({ ctx }) => (ctx.downloads.protects = () => true));
   await awake({}, ({ ctx }) => ctx.busyRequests.set(9, 4));
   await awake({}, ({ debug }) => (debug.attached = true));
   await awake({ url: "file:///C:/a.html" });
@@ -142,4 +142,70 @@ test("a refusal of Chromium or foreign developer tools never leaves a page stuck
   page.emit("did-start-navigation", { isMainFrame: true, url: "" });
   await new Promise(setImmediate);
   assert.equal(sleep.frozen, false, "a new page is awake");
+});
+
+test("concurrent foreground requests thaw once and a second hide waits for that thaw", async () => {
+  const { sleep, steps, debug } = setup();
+  assert(await sleep.freeze(false, yes, false, "background"));
+  const first = sleep.wake();
+  assert.equal(first, sleep.wake());
+  const again = sleep.freeze(false, yes, false, "background");
+  await first;
+  assert.equal(await again, true);
+  assert(sleep.frozen && sleep.background);
+  assert.deepEqual(steps, [
+    "attach",
+    "frozen",
+    "active",
+    "detach",
+    "attach",
+    "frozen",
+  ]);
+  await sleep.wake();
+  assert(!debug.attached);
+});
+
+test("I/O deferral is cleared on recheck and an inactive tab keeps its original Smart Sleep deadline", async () => {
+  const { sleep, ctx } = setup();
+  sleep.since = 37;
+  ctx.busyRequests.set(8, 4);
+  assert.equal(await sleep.freeze(false, yes, false, "background"), false);
+  assert(sleep.waitingForIO);
+  ctx.busyRequests.clear();
+  assert(await sleep.freeze(false, yes, false, "background"));
+  assert.equal(sleep.since, 37);
+  assert(!sleep.waitingForIO);
+  await sleep.wake();
+  assert(!sleep.background);
+});
+
+test("bounded tab batches use a stable snapshot, even when tabs close during the run", async () => {
+  const { visitPages } = require("../dist/sleep");
+  const visited = new Set();
+  const list = Array.from({ length: 31 }, (_, i) => i);
+  let live = 0,
+    max = 0;
+  await visitPages(list, async (n) => {
+    if (n === 0) list.length = 0;
+    visited.add(n);
+    max = Math.max(max, ++live);
+    await new Promise(setImmediate);
+    live--;
+  });
+  assert.equal(max, 4);
+  assert.equal(visited.size, 31);
+});
+
+test("a second controller cannot take ownership of manual or deep sleep", async () => {
+  for (const deep of [false, true]) {
+    const { sleep, steps } = setup();
+    assert(await sleep.freeze(deep, yes));
+    sleep.transferTo("background");
+    sleep.transferTo("smart");
+    assert(!sleep.background && !sleep.smart && sleep.deep === deep);
+    assert(await sleep.freeze(false, yes, false, "smart"));
+    assert(!sleep.smart);
+    assert.deepEqual(steps, ["attach", "frozen"]);
+    await sleep.wake();
+  }
 });

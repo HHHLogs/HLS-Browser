@@ -25,7 +25,31 @@ function button(text, fn, cls) {
 }
 for (const b of document.querySelectorAll("[data-action]"))
   b.onclick = () => send(b.dataset.action);
-$("#download-progress").onclick = () => send("downloads");
+function hideOfferPassword() {
+  const mask = $("#offer-mask");
+  delete mask.dataset.revealed;
+  mask.replaceChildren("••••••", icon("eye"));
+  mask.title = tr("Показать пароль");
+}
+$("#offer-mask").onclick = () =>
+  $("#offer-mask").dataset.revealed ? hideOfferPassword() : send("offerReveal");
+$("#offer-mask").onblur = hideOfferPassword;
+$("#offer-mask").onpointerleave = hideOfferPassword;
+window.addEventListener("blur", hideOfferPassword);
+const downloadButton = $("#download-toggle");
+downloadButton.onclick = () =>
+  send("downloadToggle", downloadButton.getBoundingClientRect().right);
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (
+      !downloadButton.contains(e.target) &&
+      downloadButton.ariaExpanded === "true"
+    )
+      send("downloadClose");
+  },
+  true,
+);
 const engine = $("#engine");
 engine.onchange = () => send("setting", "engine", engine.value);
 $("#bookmark").onclick = () =>
@@ -194,7 +218,7 @@ engine.addEventListener("keydown", (e) => {
 let ramTick;
 function ramMonitor() {
   clearInterval(ramTick);
-  if (!effects.deep && !document.hidden)
+  if ($("#ram") && !effects.deep && !effects.background && !document.hidden)
     ramTick = setInterval(() => {
       if ($("#ram")) send("memory");
     }, 5000);
@@ -577,17 +601,27 @@ function render(s) {
 
   $("#bookmark").textContent = s.marked ? "★" : "☆";
   $("#offer").hidden = !s.offer;
+  hideOfferPassword();
+  $("#offer-icon").replaceChildren();
   if (s.offer) {
+    $("#offer-icon").append(siteIcon({ url: s.offer.origin, id: "site" }));
+    $("#offer-mask").hidden = !!s.offer.contact;
     $("#offer span").textContent =
-      tr("Сохранить пароль в HLS Vault?") +
+      tr(
+        s.offer.contact
+          ? "Сохранить контактные данные?"
+          : s.offer.update
+            ? "Обновить сохранённый пароль?"
+            : "Сохранить пароль в HLS Vault?",
+      ) +
       " " +
       new URL(s.offer.origin).host +
       " · " +
       s.offer.login;
     for (const [action, label] of Object.entries({
-      offerSave: "Сохранить",
+      offerSave: s.offer.update ? "Обновить" : "Сохранить",
       offerLater: "Не сейчас",
-      offerNever: "Не для этого сайта",
+      offerNever: "Никогда для этого сайта",
     }))
       $("#offer [data-action=" + action + "]").textContent = tr(label);
   }
@@ -604,6 +638,7 @@ function render(s) {
       return;
     }
     main.replaceChildren();
+    ramMonitor();
     main.scrollTop = 0;
     if (t.error) {
       const section = el("section", null, "page-error");
@@ -853,7 +888,7 @@ function home(items) {
   studio.id = "studio";
   footer.append(studio);
   section.append(footer);
-  send("memory");
+  if (!effects.background && !effects.deep && !document.hidden) send("memory");
   return section;
 }
 function row(...nodes) {
@@ -1111,6 +1146,15 @@ function settings(grants, previous) {
   if (!state.incognito)
     group(
       tr("Память"),
+      setting(tr("Persistence · Усыплять вкладки в фоне"), "persistence"),
+      row(
+        el(
+          "small",
+          tr(
+            "В трее, при сворачивании или блокировке экрана вкладки остаются в памяти. Музыка, загрузки и сайты из исключений Smart Sleep продолжают работать.",
+          ),
+        ),
+      ),
       setting(tr("Выгружать неактивные вкладки через 30 минут"), "sleepTabs"),
       row(
         el(
@@ -1311,6 +1355,28 @@ function settings(grants, previous) {
 }
 const homeDrafts = {};
 listen((topic, data) => {
+  if (topic === "background") {
+    effects.background = data;
+    document.documentElement.toggleAttribute("data-resting", data);
+    effects.notify();
+    renderClock();
+    monitorConnect();
+    ramMonitor();
+    return;
+  }
+  if (topic === "transferDelta") {
+    for (const view of document.querySelectorAll(".downloads-page"))
+      view.progress(data);
+    return;
+  }
+  if (topic === "offerSecret" && data && !$("#offer").hidden) {
+    const mask = $("#offer-mask");
+    mask.dataset.revealed = "true";
+    mask.replaceChildren(data, icon("eye-off"));
+    mask.title = tr("Скрыть пароль");
+    setTimeout(hideOfferPassword, 5000);
+    return;
+  }
   if (featureEvent(topic, data)) return;
   addressBox.receive(topic, data);
   if (topic === "scrollConnect") {
@@ -1380,6 +1446,9 @@ listen((topic, data) => {
     strip.querySelector("button").textContent =
       tr("Выйти из полноэкранного режима") + " · Esc";
   }
+  if (topic === "downloadFocus" && !downloadButton.hidden)
+    downloadButton.focus({ preventScroll: true });
+  if (topic === "downloadOpen") downloadButton.ariaExpanded = String(data);
   if (topic === "transferProgress") transferProgress(data);
   if (topic === "transfers")
     for (const view of document.querySelectorAll(".downloads-page"))
@@ -1534,6 +1603,7 @@ listen((topic, data) => {
           ? settings(items, main)
           : library(page, items, main),
     );
+    ramMonitor();
     if (page === "home") {
       if (drawer.key === "studio") drawer.render({ key: "studio" });
       editLayout(drawer.key === "studio");

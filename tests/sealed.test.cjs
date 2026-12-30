@@ -9,6 +9,7 @@ const {
   readdir,
   mkdir,
   stat,
+  utimes,
 } = require("node:fs/promises");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
@@ -105,6 +106,10 @@ test("a damaged key is restored from its copy, a lost one is put aside", async (
     Promise.all(
       [file, file + ".bak"].map(async (x) => (await stat(x)).mtimeMs),
     );
+  // Two writes can share a filesystem timestamp on a fast test runner.
+  const earlier = new Date(Date.now() - 60000);
+  for (const fileName of [file, file + ".bak"])
+    await utimes(fileName, earlier, earlier);
   const before = await times();
   const same = await new ProfileKey(file, box("a", true, true)).obtain();
   assert.deepEqual([...same], [...key]);
@@ -245,4 +250,44 @@ test("a damaged file is replaced by the encrypted copy", async (t) => {
   await swapped.load();
   assert.equal(swapped.recovered, true);
   assert.deepEqual(swapped.bookmarks, p.bookmarks);
+});
+
+test("an idle profile retires only after commit and reopens with its encrypted deltas intact", async (t) => {
+  const dir = await folder(t),
+    file = join(dir, "profile.json"),
+    key = randomBytes(32);
+  const p = new Profile(file, key);
+  secretive(p);
+  assert.equal(p.settings.persistence, true);
+  p.settings.persistence = false;
+  await p.flush();
+  const original = p.storage.worker;
+  assert(original);
+  p.setResting(true);
+  assert(p.storage.retire);
+  p.setResting(false);
+  assert.equal(p.storage.retire, undefined);
+  p.setResting(true);
+  p.history[0].title = "secret-new-title";
+  p.schedule("history");
+  await p.flush(false);
+  assert.equal(original, p.storage.worker);
+  assert(!p.storage.active);
+  const deadline = Date.now() + 12000;
+  while (p.storage.worker && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(p.storage.worker, undefined);
+  assert.equal(p.storage.retire, undefined);
+  p.transfers[0].received = 2;
+  p.transfers[0].total = 2;
+  p.schedule("downloads");
+  await p.flush(false);
+  assert(p.storage.worker && p.storage.worker !== original);
+  p.setResting(false);
+  assert(!p.storage.retire);
+  const reopened = new Profile(file, key);
+  await reopened.load();
+  assert.equal(reopened.settings.persistence, false);
+  for (const part of parts) assert.deepEqual(reopened[part], p[part], part);
+  assert.doesNotMatch(await everything(dir), /secret-/);
 });

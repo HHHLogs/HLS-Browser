@@ -1,3 +1,5 @@
+import { translator } from "./translate";
+import { DownloadBubble } from "./download-bubble";
 import { BrowserTray, type TrayAction } from "./tray";
 import { installCertificatePolicy } from "./certificates";
 import { SecurityDesk } from "./security-desk";
@@ -15,7 +17,8 @@ import { record } from "./profile-data";
 import { Rules } from "./filters";
 import { compileApart, download, ListFolder } from "./list-files";
 import { ListUpdates } from "./list-updates";
-import type { Login } from "./password-csv";
+import { bindAutofill } from "./autofill";
+import type { Offer } from "./login-offers";
 import { ProfileKey } from "./profile-key";
 import { Tidy } from "./tidy";
 import { loadRules, protection } from "./shield";
@@ -98,6 +101,7 @@ function resolverChanged() {
   }
 }
 let softwareGraphics = false;
+let screenLocked = false;
 const windows = new Set<Browser>();
 let regular: Context;
 let vault: Vault;
@@ -110,11 +114,11 @@ const deep = new DeepSleepController(
     if (value) {
       snapshot();
       vault.lock();
-      clearInterval(sweepTimer);
+      translator.releaseIdle();
     } else {
-      startSweep();
       if (pendingLinks.length) setImmediate(() => openExternalLink());
     }
+    updatePower();
     for (const ctx of contexts()) {
       const { network } = ctx;
       network.smart.paused = value;
@@ -126,12 +130,45 @@ const deep = new DeepSleepController(
     }
   },
 );
-function startSweep() {
-  clearInterval(sweepTimer);
+function updatePower() {
+  if (exiting) return;
+  const open = [...windows];
+  const hidden = open.every((b) => b.isInBackground);
+  regular.profile.setResting(deep.active || hidden);
+  // Privacy expiry keeps its normal cadence. Persistence itself is event
+  // driven, so no 30-second wakeups for a fully hidden, quiet profile.
+  const maintenance =
+    regular.profile.settings.historyDays !== 0 ||
+    open.some((browser) =>
+      browser.spaces().some((tabs) => {
+        const s = tabs.ctx.profile.settings;
+        return (
+          (!browser.isInBackground || !s.persistence) &&
+          (s.smartSleep || s.sleepTabs)
+        );
+      }),
+    );
+  if (deep.active || !maintenance || !open.length) {
+    clearInterval(sweepTimer);
+    sweepTimer = undefined;
+    return;
+  }
+  if (sweepTimer) return;
+  let sweepCount = 0;
   sweepTimer = setInterval(() => {
     for (const scope of tidy.expire()) regular.update(scope);
+    sweepCount++;
     if (!deep.active)
-      for (const b of windows) for (const tabs of b.spaces()) void tabs.sweep();
+      for (const b of windows)
+        for (const tabs of b.spaces()) {
+          if (b.isInBackground && tabs.ctx.profile.settings.persistence)
+            continue;
+          void tabs.sweep();
+          if (sweepCount % 2 === 0)
+            void tabs
+              .releaseIdle()
+              .catch(() => console.warn("Tab suspension failed"));
+        }
   }, 30000);
   sweepTimer.unref();
 }
@@ -289,9 +326,20 @@ export async function launch() {
   vaultPath = path.join(app.getPath("userData"), "vault.bin");
   vault = new Vault(vaultPath, (id) => {
     for (const b of windows)
-      if (!b.win.isDestroyed() && b.win.id === id) b.send("vaultLocked");
+      if (!b.win.isDestroyed() && b.win.id === id) {
+        b.menus.hide();
+        b.send("vaultLocked");
+      }
   });
-  powerMonitor.on("lock-screen", () => vault.lock());
+  powerMonitor.on("lock-screen", () => {
+    vault.lock();
+    screenLocked = true;
+    for (const window of windows) window.syncScreen();
+  });
+  powerMonitor.on("unlock-screen", () => {
+    screenLocked = false;
+    for (const window of windows) window.syncScreen();
+  });
   powerMonitor.on("suspend", () => vault.lock());
   regular = new Context(profile);
   tidy = new Tidy(profile, async () => {
@@ -301,7 +349,6 @@ export async function launch() {
   // Again at the start: the last time the browser could have been killed.
   await tidy.leave();
   tidy.expire();
-  startSweep();
   regular.onTrust = (event) => {
     desk?.announce(regular, event);
     if (event.kind === "changed") profile.schedule();
@@ -433,31 +480,47 @@ export class Browser {
       navigateOnDragDrop: false,
     },
   });
+  private bubble = new DownloadBubble(
+    this.win,
+    (id, action) => {
+      if (action === "all") this.run("downloads");
+      else this.run("download", id, action);
+    },
+    () => {
+      this.win.webContents.focus();
+      this.send("downloadFocus");
+    },
+    (w) => this.bindShortcuts(w),
+  );
+  private transferData() {
+    return { ...this.overlayAppearance(), rows: this.ctx.downloads.recent() };
+  }
+  private overlayAppearance() {
+    const s = this.ctx.profile.settings;
+    return {
+      accent: s.accent,
+      font: s.font,
+      theme: this.inPixel
+        ? "pixel"
+        : regular.profile.settings.nightModeEnabled
+          ? "night"
+          : s.theme,
+      language: s.language,
+      turbo: s.turboMode,
+    };
+  }
   private shellMenu = false;
   private shellDialog = false;
   readonly menus = new MenuHost(
     this.win,
-    () => {
-      const { settings: s } = this.ctx.profile;
-      return {
+    () => ({
         owner: this.tabs.active.id,
         source:
           this.tabs.active.error || this.tabs.covered
             ? undefined
             : this.tabs.current,
-        appearance: {
-          theme: this.inPixel
-            ? "pixel"
-            : regular.profile.settings.nightModeEnabled
-              ? "night"
-              : s.theme,
-          turbo: s.turboMode,
-          language: s.language,
-          accent: s.accent,
-          font: s.font,
-        },
-      };
-    },
+        appearance:this.overlayAppearance(),
+    }),
     (input) => {
       const cmd = shortcut(input, this.tabs.finding);
       if (!cmd || cmd === "escape") return false;
@@ -485,6 +548,7 @@ export class Browser {
   private standard: Tabs;
   private rail = new IslandView(this.win, (id) => {
     if (!this.inPixel && !this.base.profile.settings.collapsed) {
+      this.bubble.close();
       this.win.webContents.focus();
       this.send("railClick", id);
     }
@@ -498,7 +562,39 @@ export class Browser {
     const space = new Tabs(
       this.win,
       ctx,
-      (w) => this.bind(w),
+      (w) => {
+        this.bind(w);
+        bindAutofill(w, ctx, vault, {
+          id: this.win.id,
+          ready: () =>
+            !this.win.isDestroyed() &&
+            this.win.isFocused() &&
+            !this.occupied &&
+            !this.tabs.covered &&
+            !this.tabs.active.error &&
+            this.tabs.current === w &&
+            !this.fullscreen.active,
+          refresh: () => {
+            if (!this.win.isDestroyed() && this.tabs.current === w) {
+              this.tabs.layout();
+              this.render();
+            }
+          },
+          menu: (rows, x, y) => {
+            const bounds = this.tabs.active.view?.getBounds();
+            if (bounds)
+              this.menus.open(
+                rows,
+                {
+                  x: bounds.x + x * w.zoomFactor,
+                  y: bounds.y + y * w.zoomFactor,
+                },
+                w,
+              );
+          },
+          unlock: () => this.run("tool", "vault"),
+        });
+      },
       () => {
         if (pending) return;
         pending = true;
@@ -512,7 +608,10 @@ export class Browser {
       pixel,
       pixel
         ? undefined
-        : (v, y, h) => this.rail.sync(v, ctx.profile.settings, y, h),
+        : (v, y, h) => {
+            if (!this.backgrounded)
+              this.rail.sync(v, ctx.profile.settings, y, h);
+          },
     );
     return space;
   }
@@ -613,6 +712,7 @@ export class Browser {
     return !!this.pendingDialog || !!this.editing || deep.active;
   }
   makeRoom() {
+    this.bubble.close();
     this.menus.hide();
     this.dismissSuggestions();
   }
@@ -673,11 +773,8 @@ export class Browser {
     );
   }
   async protected() {
-    for (const tabs of this.spaces()) {
-      if (tabs.ctx.downloads.summary.count) return true;
-      for (const t of tabs.items)
-        if (t.sleep && (await t.sleep.protected())) return true;
-    }
+    for (const tabs of this.spaces())
+      if (await tabs.hasProtectedPage()) return true;
     return false;
   }
   instant() {
@@ -693,15 +790,18 @@ export class Browser {
     );
   }
   async prepare(all: boolean) {
+    this.ctx.downloads.subscribe(this.refreshDownloads, false);
     this.fullscreen.stop();
     this.makeRoom();
-    [this.shot, this.shellShot] = await Promise.all([
-      this.capture(),
-      windowShot(this.win),
-    ]);
+    if (!this.backgrounded)
+      [this.shot, this.shellShot] = await Promise.all([
+        this.capture(),
+        windowShot(this.win),
+      ]);
     if (this.win.isDestroyed()) return;
     this.win.webContents.focus();
     await Promise.all(this.spaces().map((tabs) => tabs.prepare(all)));
+    this.releaseOverlays();
   }
   sleepPhase(phase: Phase) {
     if (phase === "Sleeping" || phase === "Awake") {
@@ -720,8 +820,10 @@ export class Browser {
     if (phase === "Sleeping" && this.closeOnWake)
       setImmediate(() => deep.wake());
     if (phase === "Awake") {
+      this.ctx.downloads.subscribe(this.refreshDownloads, !this.backgrounded);
       this.render();
-      this.tabs.current?.focus();
+      this.refresh("downloads");
+      if (!this.backgrounded) this.tabs.current?.focus();
       if (this.closeOnWake) {
         this.closeOnWake = false;
         setImmediate(() => {
@@ -755,10 +857,13 @@ export class Browser {
     space.ctx.dispose();
   }
   private switchSpace(animated: boolean) {
+    this.bubble.close();
+    vault.lock(this.win.id);
     this.dismissSuggestions();
     this.addressList.dispose();
     this.panel = "";
     this.settingsTarget = undefined;
+    this.ctx.downloads.subscribe(this.refreshDownloads, false);
     this.ctx.listeners.delete(this.refresh);
     this.tabs.suspend();
     if (this.inPixel) {
@@ -771,6 +876,7 @@ export class Browser {
       this.pixel = this.createTabs(context, true);
       this.tabs = this.pixel;
     }
+    this.ctx.downloads.subscribe(this.refreshDownloads, !this.backgrounded);
     this.ctx.listeners.add(this.refresh);
     this.tabs.covered = animated;
     this.tabs.activate();
@@ -969,6 +1075,60 @@ export class Browser {
       this.refresh();
     } else this.render();
   }
+  // Hiding a window keeps its documents alive. Deep Sleep and manual freezes
+  // keep their own ownership, so showing a window cannot undo either one.
+  private backgrounded = false;
+  get isInBackground() {
+    return this.backgrounded;
+  }
+  private idleTimer?: NodeJS.Timeout;
+  private releaseOverlays() {
+    this.addressList.dispose();
+    this.rail.dispose();
+    this.menus.dispose();
+  }
+  syncScreen() {
+    if (screenLocked) this.backgroundWindow();
+    else this.foregroundWindow();
+  }
+  private backgroundWindow = () => {
+    if (!windows.has(this) || this.backgrounded) return;
+    this.backgrounded = true;
+    updatePower();
+    this.ctx.downloads.subscribe(this.refreshDownloads, false);
+    this.send("background", true);
+    this.tabs.active?.translation?.pause();
+    this.makeRoom();
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(
+      () => {
+        if (!this.backgrounded || this.win.isDestroyed()) return;
+        this.releaseOverlays();
+        if ([...windows].every((b) => b.backgrounded)) translator.releaseIdle();
+        for (const space of this.spaces()) void space.setBackground(true);
+      },
+      this.win.isMinimized() ? 1500 : 250,
+    );
+  };
+  private foregroundWindow = () => {
+    if (screenLocked) return this.backgroundWindow();
+    if (this.win.isMinimized() || !this.win.isVisible()) return;
+    clearTimeout(this.idleTimer);
+    if (this.backgrounded) {
+      this.backgrounded = false;
+      updatePower();
+      this.ctx.downloads.subscribe(this.refreshDownloads, !deep.active);
+      this.send("background", false);
+      this.tabs.layout();
+      this.render();
+      this.refresh("downloads");
+      for (const space of this.spaces())
+        void space.setBackground(false).then(() => {
+          if (!this.win.isDestroyed() && space === this.tabs)
+            space.active?.translation?.poll();
+        });
+    } else this.tabs.active?.translation?.poll();
+  };
   constructor(
     readonly base: Context,
     saved?: Profile["windows"][number],
@@ -978,24 +1138,16 @@ export class Browser {
     const ctx = base;
     this.standard = this.createTabs(ctx, false);
     this.tabs = this.standard;
-    if (!ctx.incognito) {
-      const timer = setInterval(
-        () =>
-          void this.standard
-            .releaseIdle()
-            .catch(() => console.warn("Tab suspension failed")),
-        60000,
-      );
-      timer.unref();
-      win.once("closed", () => clearInterval(timer));
-    }
     if (!ctx.incognito && ctx.profile.welcomeStep !== null && !wizard)
       wizard = this;
     windows.add(this);
+    updatePower();
     win.on("focus", () => {
       if (!ctx.incognito) recent = this;
     });
-    win.on("show", () => this.tabs.active?.translation?.poll());
+    win.on("show", this.foregroundWindow);
+    win.on("hide", this.backgroundWindow);
+    ctx.downloads.subscribe(this.refreshDownloads, true);
     ctx.listeners.add(this.refresh);
     this.bind(w);
     w.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -1088,16 +1240,26 @@ export class Browser {
         });
     });
     win.on("resize", () => {
+      this.bubble.close();
       this.dismissSuggestions();
       this.tabs.layout();
     });
-    win.on("restore", () => this.tabs.active?.translation?.poll());
+    win.on("restore", this.foregroundWindow);
     win.on("minimize", () => {
-      this.tabs.active?.translation?.pause();
+      this.backgroundWindow();
       vault.lock(win.id);
     });
-    win.on("blur", () => this.dismissSuggestions());
-    win.on("closed", () => this.addressList.dispose());
+    win.on("blur", () => {
+      this.dismissSuggestions();
+      this.bubble.close();
+    });
+    const ownerId = win.id;
+    win.on("closed", () => {
+      clearTimeout(this.idleTimer);
+      this.bubble.close();
+      vault.lock(ownerId);
+      this.addressList.dispose();
+    });
     win.on("maximize", () => this.render());
     win.on("unmaximize", () => this.render());
     win.on("close", (event) => {
@@ -1174,6 +1336,8 @@ export class Browser {
       snapshot();
       if (wizard === this) wizard = undefined;
       windows.delete(this);
+      updatePower();
+      ctx.downloads.subscribe(this.refreshDownloads, false);
       ctx.listeners.delete(this.refresh);
       this.rail.dispose();
       this.destroyPixel();
@@ -1202,11 +1366,16 @@ export class Browser {
       );
   }
   render() {
-    if (!this.tabs.active || this.win.isDestroyed()) return;
+    if (this.backgrounded || !this.tabs.active || this.win.isDestroyed())
+      return;
     const { profile: p, incognito } = this.ctx,
       t = this.tabs.active;
     this.tools.sync();
     this.menus.sync();
+    if (this.bubble.open) {
+      if (this.blocked() || this.menus.active) this.bubble.close();
+      else this.bubble.syncAppearance(this.overlayAppearance());
+    }
     this.fullscreen.check(this.tabs);
     this.send("state", {
       ...this.tabs.state(),
@@ -1233,6 +1402,39 @@ export class Browser {
     });
     void this.askLogin();
   }
+  private refreshDownloads = (startedBy?: number, progressOnly = false) => {
+    if (
+      this.backgrounded ||
+      deep.active ||
+      this.win.isDestroyed() ||
+      this.win.webContents.isDestroyed()
+    )
+      return;
+    this.reportTransfers();
+    const manager =
+      this.panel === "downloads" || this.tabs.active?.page === "downloads";
+    if (manager) {
+      if (progressOnly)
+        this.send("transferDelta", this.ctx.downloads.progress());
+      else this.send("transfers", this.ctx.downloads.list());
+    }
+    const source =
+      startedBy !== undefined &&
+      (startedBy === 0
+        ? this.win.isFocused()
+        : this.tabs.items.some((t) => t.view?.webContents.id === startedBy));
+    if (
+      source &&
+      !manager &&
+      !this.blocked() &&
+      !this.fullscreen.active &&
+      !this.menus.active &&
+      !this.choices &&
+      !this.shellMenu
+    ) {
+      this.bubble.show(this.transferData());
+    } else if (this.bubble.open) this.bubble.update(this.transferData());
+  };
   private reportTransfers() {
     const report = this.ctx.downloads.summary;
     const { count, progress, paused } = report;
@@ -1252,6 +1454,7 @@ export class Browser {
     if (page === "blockedDownload")
       return this.send("notice", "HLS Shield · Опасная загрузка заблокирована");
     if (page === "connect") {
+      if (this.backgrounded || deep.active) return;
       this.send("connectionState", this.connectionState());
       return;
     }
@@ -1259,12 +1462,8 @@ export class Browser {
       this.send("icon", { origin, image: this.ctx.profile.icons[origin] });
       return;
     }
-    if (page === "downloads" || !page) this.reportTransfers();
-    if (page === "downloads") {
-      if (this.panel === "downloads" || this.tabs.active?.page === "downloads")
-        this.send("transfers", this.ctx.downloads.list());
-      return;
-    }
+    if (page === "downloads") return this.refreshDownloads();
+    if (!page && !this.backgrounded && !deep.active) this.reportTransfers();
     if (page === "zoom") {
       this.tabs.syncZoom();
       this.render();
@@ -1389,10 +1588,16 @@ export class Browser {
     }
     w.on("before-mouse-event", (_, input) => {
       if (input.type !== "mouseDown") return;
+      if (w !== this.win.webContents) this.bubble.close();
       if (this.menus.external) this.menus.hide();
       if (w === this.tabs.current && this.panel === "smart")
         this.run("panel", "");
     });
+    this.bindShortcuts(w);
+  }
+  // The transient download surface gets key handling only. It is neither
+  // a navigable document nor another privileged browser shell.
+  private bindShortcuts(w: WebContents) {
     w.on("before-input-event", (e, i) => {
       if (deep.active || this.tools.name) return;
       if (i.type !== "keyDown" || this.pendingDialog || this.editing) return;
@@ -1403,6 +1608,13 @@ export class Browser {
         (this.shellDialog || (cmd === "escape" && this.shellMenu))
       )
         return;
+      if (this.bubble.open) {
+        this.bubble.close(cmd === "escape");
+        if (cmd === "escape") {
+          e.preventDefault();
+          return;
+        }
+      }
       if (this.menus.active) {
         this.menus.hide(true);
         if (cmd === "escape") {
@@ -1453,6 +1665,25 @@ export class Browser {
       }
       if (!["min", "max", "quit"].includes(action)) return;
     }
+    if (action === "downloadClose") return this.bubble.close();
+    if (action === "downloadToggle") {
+      if (this.bubble.open) return this.bubble.close();
+      if (
+        this.backgrounded ||
+        this.blocked() ||
+        this.fullscreen.active ||
+        typeof a !== "number" ||
+        !Number.isFinite(a)
+      )
+        return;
+      this.makeRoom();
+      return this.bubble.show(this.transferData(), a);
+    }
+    if (
+      ["downloads", "tool", "menu", "menuAnchor"].includes(action) ||
+      ((action === "shellDialog" || action === "shellMenu") && a === true)
+    )
+      this.bubble.close();
     if (action === "shellDialog") {
       this.shellDialog = a === true;
       return;
@@ -1479,8 +1710,10 @@ export class Browser {
         "forward",
         "fullscreen",
       ].includes(action)
-    )
+    ) {
+      this.bubble.close();
       this.menus.hide();
+    }
     if (action === "networkSignal") {
       if (typeof a === "string" && ["online", "offline", "change"].includes(a))
         networkSignal(a);
@@ -1842,6 +2075,7 @@ export class Browser {
         ]);
         return;
       case "ready":
+        if (this.backgrounded) this.send("background", true);
         if (!this.resumePage) x.covered = false;
         if (!this.panel) x.panelWidth = 0;
         // After a shell reload there may be no exit animation to acknowledge.
@@ -2080,8 +2314,12 @@ export class Browser {
           x.load(t, a);
         }
         return;
+      case "offerReveal":
+        if (w && x.offer && !ctx.incognito)
+          this.send("offerSecret", ctx.logins.preview(w.id));
+        return;
       case "offerSave": {
-        const login = x.answerOffer("take") as Login | undefined;
+        const login = x.answerOffer("take") as Offer | undefined;
         if (login) await this.tools.save(login);
         return;
       }
@@ -2148,12 +2386,8 @@ export class Browser {
             ...this.choices,
             selected: b.selected,
             language: s.language,
-            theme: this.inPixel
-              ? "pixel"
-              : regular.profile.settings.nightModeEnabled
-                ? "night"
-                : s.theme,
-            engine: s.engine,
+            theme:this.overlayAppearance().theme,
+            engine:s.engine,
           },
           b.left,
           b.width,
@@ -2556,14 +2790,21 @@ export class Browser {
             this.send("notice", "Системный трей недоступен");
           }
         }
+        if (
+          ["historyDays", "persistence", "smartSleep", "sleepTabs"].includes(a)
+        )
+          updatePower();
         if (a === "historyDays" && !ctx.incognito)
           for (const scope of tidy.expire()) ctx.update(scope);
+        if (a === "persistence")
+          for (const browser of windows)
+            for (const space of browser.spaces())
+              if (space.ctx === ctx)
+                void space.setBackground(browser.backgrounded);
         if (a === "sleepExcept" || a === "smartSleep")
           for (const window of windows)
             for (const space of window.spaces())
-              if (space.ctx === ctx)
-                for (const item of space.items)
-                  if (item.sleep?.frozen) void item.sleep.wake();
+              if (space.ctx === ctx) void space.syncSleepRules();
         if (a === "turboMode")
           ctx.network.metrics.configure(
             s.connectEnabled,

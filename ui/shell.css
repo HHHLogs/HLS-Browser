@@ -745,9 +745,17 @@ dialog:not(#welcome)::backdrop {
   color: var(--blue);
 }
 
-#download-progress {
+#download-toggle {
   position: relative;
+}
+#download-toggle[aria-expanded="true"] {
+  background: var(--hover);
+}
+#download-toggle:has(#download-progress:not([hidden])) {
   color: var(--blue);
+}
+#download-glyph {
+  display: flex;
 }
 #download-progress progress {
   position: absolute;

@@ -44,12 +44,41 @@ export function workerFolder() {
 export class Storage {
   constructor(private key?: Uint8Array) {}
   private worker?: Worker;
+  private active = false;
+  private resting = false;
+  private retire?: NodeJS.Timeout;
+
+  // The disk snapshot and icon delta live outside the worker. Let its JS
+  // heap go once all windows are asleep, never halfway through a transaction.
+  setResting(value: boolean) {
+    if (value === this.resting) return;
+    this.resting = value;
+    if (value) this.trimLater();
+    else {
+      clearTimeout(this.retire);
+      this.retire = undefined;
+    }
+  }
+  private trimLater() {
+    if (!this.resting || this.active || this.retire || !this.worker) return;
+    this.retire = setTimeout(() => {
+      this.retire = undefined;
+      if (!this.resting || this.active) return;
+      const old = this.worker;
+      this.worker = undefined;
+      if (old) void old.terminate();
+    }, 5000);
+    this.retire.unref();
+  }
   private previous?: Profile["icons"];
   private request<T>(job: StorageJob) {
     return new Promise<T>((resolve, reject) => {
       const w = (this.worker ??= new Worker(
         path.join(workerFolder(), "storage-worker.js"),
       ));
+      clearTimeout(this.retire);
+      this.retire = undefined;
+      this.active = true;
       w.ref();
       const finish = () => {
         clearTimeout(deadline);
@@ -57,6 +86,8 @@ export class Storage {
         w.off("error", failed);
         w.off("exit", exit);
         w.unref();
+        this.active = false;
+        this.trimLater();
       };
       const failed = (err: Error) => {
         finish();
