@@ -52,6 +52,9 @@ const log = (profile) => {
     return "";
   }
 };
+// Waiting longer does not help a program that could not start: says why.
+const healthy = (profile) =>
+  assert.doesNotMatch(log(profile), /startup failed/, "the program starts");
 // Processes of this check only: they all carry its throwaway profile.
 const processes = (profile) =>
   spawnSync(
@@ -70,10 +73,17 @@ const processes = (profile) =>
     .filter(Boolean);
 test.after(async () => {
   for (const child of started) close(child, "/F");
-  for (const line of processes(temp))
-    spawnSync("taskkill", ["/PID", line.split(" ")[0], "/F"]);
+  for (let list; (list = processes(temp)).length; await wait(300))
+    for (const line of list)
+      spawnSync("taskkill", ["/PID", line.split(" ")[0], "/F"]);
   await wait(500);
-  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
+  // On a busy computer Windows frees the files later than the process ends.
+  fs.rmSync(temp, {
+    recursive: true,
+    force: true,
+    maxRetries: 20,
+    retryDelay: 100,
+  });
 });
 
 test("the package carries only the program", async () => {
@@ -157,7 +167,10 @@ test("it cannot run a foreign script under its own name", async () => {
     ELECTRON_RUN_AS_NODE: "1",
     NODE_OPTIONS: "--require=" + script.replaceAll("\\", "/"),
   });
-  await until(() => /Start/.test(log(profile)), "ordinary start");
+  await until(() => {
+    healthy(profile);
+    return /Start/.test(log(profile));
+  }, "ordinary start");
   assert.equal(fs.existsSync(mark), false);
   close(child, "/F");
   await ended(child, 10000);
@@ -178,7 +191,8 @@ test("saved cookies are encrypted, dangerous switches are dropped, exit is clean
   fs.writeFileSync(
     join(profile, "profile.json"),
     JSON.stringify({
-      settings: { restore: true },
+      // Otherwise the last window goes to the tray and the program stays.
+      settings: { restore: true, closeToTray: false },
       welcomeStep: null,
       windows: [
         { urls: ["http://127.0.0.1:" + server.address().port + "/"], index: 0 },
@@ -190,7 +204,10 @@ test("saved cookies are encrypted, dangerous switches are dropped, exit is clean
     "--remote-debugging-port=" + port,
     "--inspect=" + (port + 1),
   ]);
-  await until(() => seen.length, "the page");
+  await until(() => {
+    healthy(profile);
+    return seen.length;
+  }, "the page");
   assert.doesNotMatch(seen[0], /Electron|HLS/i);
   assert.match(log(profile), /Restarting without unsafe switches/);
   for (const n of [port, port + 1])

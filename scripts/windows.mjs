@@ -1,5 +1,6 @@
 import { signWindows } from "./authenticode.mjs";
 import { harden } from "./harden.mjs";
+import { workerFiles } from "./worker-files.mjs";
 import { packager } from "@electron/packager";
 import { createHash } from "node:crypto";
 import { access } from "node:fs/promises";
@@ -7,17 +8,7 @@ import { createReadStream } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 const require = createRequire(import.meta.url);
-const workerModules = [
-  "storage-worker",
-  "profile-data",
-  "library",
-  "privacy",
-  "navigation",
-  "permissions",
-  "list-worker",
-  "filters",
-  "sealed",
-];
+const workerModules = workerFiles("dist");
 const electronVersion = require("electron/package.json").version;
 const electronZipDir = process.env.HLS_ELECTRON_ZIPS;
 if (electronZipDir) {
